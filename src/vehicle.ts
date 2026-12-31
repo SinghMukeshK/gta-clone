@@ -1,0 +1,284 @@
+import * as THREE from 'three'
+import { TessellateModifier } from 'three/examples/jsm/modifiers/TessellateModifier.js'
+import { RAPIER, GROUP, STEP, Track, clamp, damp } from './physics.ts'
+import { join, painted, type Piece } from './mesh.ts'
+import { paint } from './props.ts'
+
+export type Kind = 'taxi' | 'auto' | 'car' | 'bus' | 'jeep' | 'heli' | 'plane'
+type V3 = [number, number, number]
+/** Front is +z, so the right side, where people sit to drive here, is -x. */
+type Spec = {
+    name: string; top: number; pull: number; mass: number; half: V3 /* the lower box */; low: number; cabin: { half: V3; at: V3 }
+    wheels: { x: number; z: number; steer?: boolean }[]; shown: { x: number; z: number; steer?: boolean }[]; radius: number; rest: number; hub: number
+    seat: V3; size: number /* of the people in it */; door: number; far: number; eye: number; lock: number
+}
+const four = (x: number, front: number, back: number) => [{ x, z: back }, { x: -x, z: back }, { x, z: front, steer: true }, { x: -x, z: front, steer: true }]
+export const SPEC: Record<Kind, Spec> = {
+    // The physics gives the auto two front wheels close together: with three it falls over in every corner.
+    auto: { name: 'auto', top: 16, pull: 8, mass: 360, half: [0.62, 0.28, 1.28], low: 0.05, cabin: { half: [0.6, 0.55, 0.95], at: [0, 0.8, -0.25] }, wheels: [...four(0.55, 9, -0.85).slice(0, 2), ...four(0.24, 1, 9).slice(2)], shown: [{ x: 0.55, z: -0.85 }, { x: -0.55, z: -0.85 }, { x: 0, z: 1, steer: true }], radius: 0.23, rest: 0.24, hub: -0.12, seat: [0, -0.62, 0.15], size: 1, door: 1.25, far: 6.2, eye: 1.25, lock: 0.6 },
+    taxi: { name: 'taxi', top: 25, pull: 7, mass: 950, half: [0.77, 0.3, 1.95], low: 0.08, cabin: { half: [0.68, 0.28, 0.98], at: [0, 0.64, -0.2] }, wheels: four(0.66, 1.2, -1.2), shown: four(0.68, 1.2, -1.2), radius: 0.3, rest: 0.22, hub: -0.1, seat: [-0.34, -0.62, -0.05], size: 0.8, door: -1.35, far: 6.6, eye: 1.2, lock: 0.58 },
+    car: { name: 'car', top: 27, pull: 7.5, mass: 1000, half: [0.8, 0.3, 1.85], low: 0.1, cabin: { half: [0.7, 0.3, 1.1], at: [0, 0.68, -0.35] }, wheels: four(0.69, 1.15, -1.15), shown: four(0.71, 1.15, -1.15), radius: 0.3, rest: 0.22, hub: -0.1, seat: [-0.34, -0.55, -0.05], size: 0.8, door: -1.4, far: 6.6, eye: 1.2, lock: 0.58 },
+    jeep: { name: 'police jeep', top: 25, pull: 8, mass: 1250, half: [0.84, 0.36, 1.95], low: 0.14, cabin: { half: [0.76, 0.4, 1.25], at: [0, 0.86, -0.45] }, wheels: four(0.72, 1.2, -1.2), shown: four(0.76, 1.2, -1.2), radius: 0.36, rest: 0.24, hub: -0.1, seat: [-0.36, -0.42, -0.05], size: 0.84, door: -1.45, far: 7, eye: 1.3, lock: 0.58 },
+    heli: { name: 'helicopter', top: 27, pull: 0, mass: 1200, half: [0.85, 0.75, 1.7], low: 0.25, cabin: { half: [0.2, 0.25, 1.9], at: [0, 0.6, -3.3] }, wheels: four(0.95, 1.1, -1.1), shown: [], radius: 0.2, rest: 0.25, hub: -0.5, seat: [-0.36, -0.55, 0.45], size: 0.95, door: -1.7, far: 11, eye: 1.8, lock: 0.3 },
+    plane: { name: 'plane', top: 44, pull: 0, mass: 900, half: [0.55, 0.55, 3.2], low: 0.2, cabin: { half: [4.6, 0.1, 0.7], at: [0, 1.15, 0.5] }, wheels: four(0.95, 1.1, -2.2), shown: [{ x: 1, z: 1.1 }, { x: -1, z: 1.1 }, { x: 0, z: -2.9 }], radius: 0.27, rest: 0.25, hub: -0.4, seat: [-0.02, -0.55, 0.15], size: 0.9, door: -1.5, far: 13, eye: 2, lock: 0.3 },
+    bus: { name: 'bus', top: 16, pull: 3.6, mass: 7000, half: [1.2, 0.7, 4.6], low: 0.25, cabin: { half: [1.18, 0.75, 4.55], at: [0, 1.65, 0] }, wheels: four(1.02, 2.9, -2.6), shown: four(1.05, 2.9, -2.6), radius: 0.46, rest: 0.3, hub: -0.35, seat: [-0.7, -0.05, 3.7], size: 1, door: -1.8, far: 12, eye: 2.6, lock: 0.62 },
+}
+const COLOURS = [0xe9e6df, 0x9a2b24, 0x2f4f77, 0x8d9296, 0x3f5b46, 0xc2b28f, 0x24262a]
+
+// Shared by all vehicles, so that evening switches every lamp at once.
+const lamp = new THREE.MeshStandardMaterial({ color: 0xfff6dd, emissive: 0xfff0c8, emissiveIntensity: 0.15 })
+const glass = new THREE.MeshStandardMaterial({ color: 0x2b3b44, transparent: true, opacity: 0.55, roughness: 0.12, metalness: 0.2 })
+const shine = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.15 })
+const beam = new THREE.MeshBasicMaterial({ color: 0xffe9b8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, map: beamPicture(), fog: false })
+export function vehicleLights(night: number) { lamp.emissiveIntensity = 0.15 + night * 2.6; beam.opacity = night * 0.5; beam.visible = night > 0.02 }
+function beamPicture() {
+    if (typeof document === 'undefined') return null
+    const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d')!, im = g.createImageData(64, 128)
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) { const f = 1 - y / 127, w = 0.35 + f * 0.65, s = Math.max(0, 1 - Math.abs(x - 31.5) / 32 / w), v = s * s * Math.min(1, (1 - f) * 1.4) * Math.min(1, f * 12) * 255; im.data.set([v, v, v, 255], (y * 64 + x) * 4) }
+    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t
+}
+
+type Model = { body: Piece[]; dull?: Piece[]; panes: Piece[]; lamps: V3[]; lampSize: number; tails: V3[]; bar?: V3; rotors?: { at: V3; axis: 'x' | 'y' | 'z'; fast: number; blades: Piece[] }[] }
+const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number, rx = 0, rz = 0): Piece => ({ geo: new THREE.BoxGeometry(w, h, d), color, at: [x, y, z], turn: [rx, 0, rz] })
+/** A side view (z, y) pulled out to a width; the edges a little rounded. */
+const slab = (side: [number, number][], wide: number, color: number): Piece => {
+    const s = new THREE.Shape(side.map(([z, y]) => new THREE.Vector2(z, y))), g = new THREE.ExtrudeGeometry(s, { depth: wide - 0.08, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 2 })
+    return { geo: g, color, at: [wide / 2 - 0.04, 0, 0], turn: [0, -Math.PI / 2, 0], scale: [1, 1, 1] }
+}
+const both = (f: (s: number) => Piece[]) => [...f(1), ...f(-1)]
+
+function auto(): Model {
+    const black = 0x17181a, yellow = 0xf2b705, hood = 0xe9ad08, seat = 0x5a2018
+    return {
+        body: [box(1.2, 0.1, 2.2, black, 0, -0.22, -0.1), box(1.24, 0.5, 0.75, black, 0, 0.05, -0.95), box(1.26, 0.08, 0.78, yellow, 0, 0.32, -0.95), box(0.95, 0.55, 0.1, black, 0, 0.08, 0.95, -0.18), box(0.62, 0.45, 0.35, black, 0, 0.02, 1.08), box(0.97, 0.07, 0.12, yellow, 0, 0.36, 0.9, -0.18),
+            box(0.46, 0.13, 0.02, 0xf4d03f, 0, 0.02, -1.335), ...both((s) => [box(0.05, 0.3, 0.85, black, s * 0.6, -0.05, -0.2), box(0.045, 1, 0.045, black, s * 0.58, 0.83, 0.7, -0.22), box(0.045, 1, 0.045, black, s * 0.58, 0.83, -0.35)])],
+        dull: [box(1.26, 0.07, 1.75, hood, 0, 1.32, -0.3), box(1.2, 0.06, 0.3, hood, 0, 1.27, 0.68, 0.3), box(1.24, 0.95, 0.06, hood, 0, 0.83, -1.15), box(0.7, 0.32, 0.02, 0x2a3338, 0, 0.98, -1.19), box(1.05, 0.14, 0.45, seat, 0, 0.18, -0.55), box(1.05, 0.45, 0.1, seat, 0, 0.45, -0.8, -0.12), box(0.5, 0.12, 0.35, seat, 0, 0.12, 0.2), ...both((s) => [box(0.04, 0.55, 0.8, hood, s * 0.58, 1.02, -0.76)])],
+        panes: [box(1.08, 0.72, 0.02, 0xffffff, 0, 0.85, 0.72, -0.22)], lamps: [[0, 0.12, 1.28]], lampSize: 0.11, tails: [[0.5, 0.1, -1.34], [-0.5, 0.1, -1.34]], bar: [0, 0.42, 0.62],
+    }
+}
+/** The old round-eyed saloon every taxi in the city used to be, or a plain newer car. */
+function saloon(taxi: boolean, colour: number): Model {
+    const body = taxi ? 0x151618 : colour, top = taxi ? 0xf0b90b : colour, chrome = 0xc9ccd0, seat = taxi ? 0x6b3a24 : 0x3a3d42, len = taxi ? 1.98 : 1.88
+    const roof: [number, number][] = taxi ? [[0.72, 0.36], [0.36, 0.86], [-0.92, 0.88], [-1.2, 0.36]] : [[0.98, 0.38], [0.42, 0.94], [-1.12, 0.96], [-1.7, 0.42]]
+    const zs = (y: number, a: [number, number], b: [number, number]) => a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])
+    const pillar = (a: [number, number], b: [number, number], s: number) => { const dz = b[0] - a[0], dy = b[1] - a[1]; return box(0.07, Math.hypot(dz, dy), 0.07, top, s * 0.66, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2, Math.atan2(dz, dy)) }
+    const mid = (roof[1][0] + roof[2][0]) / 2, frontLean = Math.atan2(roof[1][0] - roof[0][0], roof[1][1] - roof[0][1]), backLean = Math.atan2(roof[2][0] - roof[3][0], roof[2][1] - roof[3][1])
+    const pane = (a: [number, number], b: [number, number], lean: number) => box(1.26, Math.hypot(b[0] - a[0], b[1] - a[1]) - 0.06, 0.02, 0xffffff, 0, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2, lean)
+    const low = roof[0][1] + 0.03, high = roof[1][1] - 0.04, side = new THREE.Shape([[zs(low, roof[0], roof[1]) - 0.05, low], [zs(high, roof[0], roof[1]) - 0.05, high], [zs(high, roof[3], roof[2]) + 0.05, high], [zs(low, roof[3], roof[2]) + 0.05, low]].map(([z, y]) => new THREE.Vector2(z, y)))
+    return {
+        body: [
+            slab(taxi ? [[-len, -0.12], [-len, 0.26], [-1.25, 0.36], [0.72, 0.36], [len - 0.06, 0.3], [len, 0.22], [len, -0.12]] : [[-len, -0.1], [-len + 0.04, 0.38], [0.95, 0.4], [len - 0.1, 0.24], [len, 0.05], [len, -0.1]], 1.52, body),
+            box(1.36, 0.07, roof[1][0] - roof[2][0] + 0.08, top, 0, roof[1][1] + 0.02, mid), box(1.5, 0.1, 0.1, taxi ? chrome : 0x2a2c30, 0, -0.08, len + 0.03), box(1.5, 0.1, 0.1, taxi ? chrome : 0x2a2c30, 0, -0.08, -len - 0.03),
+            box(0.72, 0.2, 0.04, taxi ? chrome : 0x1d1f22, 0, 0.12, len + 0.005), ...[-0.06, 0, 0.06].map((y) => box(0.68, 0.018, 0.05, 0x222428, 0, 0.12 + y, len + 0.01)), box(0.44, 0.12, 0.02, taxi ? 0xf4d03f : 0xf2f2ee, 0, 0.06, -len - 0.03),
+            ...both((s) => [pillar(roof[0], roof[1], s), pillar(roof[3], roof[2], s), box(0.06, roof[1][1] - 0.36, 0.09, top, s * 0.67, (roof[1][1] + 0.36) / 2, mid), box(0.015, 0.03, 0.14, chrome, s * 0.775, 0.22, 0.05), box(0.015, 0.03, 0.14, chrome, s * 0.775, 0.22, -0.85), box(0.1, 0.09, 0.05, taxi ? chrome : body, s * 0.82, 0.42, 0.72)]),
+            ...(taxi ? [box(0.34, 0.13, 0.12, 0xfaf3dc, 0, roof[1][1] + 0.13, 0.1), box(1.56, 0.045, 2.6, 0xf0b90b, 0, 0.12, -0.3), ...both((s) => [box(0.03, 0.03, 1.1, chrome, s * 0.55, roof[1][1] + 0.12, -0.45)]), ...[-0.9, -0.45, 0].map((z) => box(1.12, 0.025, 0.025, chrome, 0, roof[1][1] + 0.12, z)), box(0.1, 0.12, 0.08, 0xc02a1c, 0.8, 0.42, 0.95)] : []),
+        ],
+        dull: [box(1.3, 0.14, 0.5, seat, 0, 0.12, 0.05), box(1.3, 0.5, 0.12, seat, 0, 0.36, -0.24, -0.12), box(1.3, 0.14, 0.5, seat, 0, 0.12, -0.75), box(1.3, 0.5, 0.12, seat, 0, 0.36, -1.02, -0.12), box(1.34, 0.12, 0.2, 0x1d1e20, 0, 0.36, 0.6)],
+        panes: [pane(roof[0], roof[1], frontLean), pane(roof[3], roof[2], backLean), ...both((s) => [{ geo: new THREE.ShapeGeometry(side), color: 0xffffff, at: [s * 0.69, 0, 0] as V3, turn: [0, -Math.PI / 2, 0] as V3 }])],
+        lamps: [[0.56, 0.14, len + 0.02], [-0.56, 0.14, len + 0.02]], lampSize: taxi ? 0.115 : 0.1, tails: [[0.62, 0.14, -len - 0.02], [-0.62, 0.14, -len - 0.02]], bar: [-0.34, 0.42, 0.48],
+    }
+}
+function bus(): Model {
+    const red = 0xb3231d, cream = 0xf0e4c8, dark = 0x23262a, win = 0x33444d
+    return {
+        body: [slab([[-4.62, -0.45], [-4.62, 2.35], [-4.5, 2.45], [4.5, 2.45], [4.62, 2.3], [4.68, 1], [4.68, -0.45]], 2.42, red), box(2.45, 0.09, 9.26, cream, 0, 0.72, 0), box(2.45, 0.12, 9.2, cream, 0, 1.98, 0), box(2.5, 0.16, 0.1, dark, 0, -0.32, 4.7), box(2.5, 0.16, 0.1, dark, 0, -0.32, -4.66), box(1.5, 0.3, 0.05, 0x14161a, 0, 2.12, 4.68), box(0.5, 0.13, 0.03, 0xf4d03f, 0, -0.1, 4.72),
+            ...Array.from({ length: 6 }, (_, i) => both((s) => [box(0.02, 0.98, 0.1, red, s * 1.235, 1.35, -3.1 + i * 1.2)])).flat(), box(0.03, 2, 0.95, dark, 1.225, 0.75, 3.9), box(0.03, 2, 0.95, dark, 1.225, 0.75, -3.95)],
+        dull: [box(2.2, 1.1, 0.03, win, 0, 1.4, 4.69), box(1.9, 0.8, 0.03, win, 0, 1.45, -4.665), ...both((s) => [box(0.02, 0.92, 7, win, s * 1.222, 1.35, -0.1)])], panes: [box(1.4, 0.28, 0.02, 0xffffff, 0, 2.12, 4.71)],
+        lamps: [[0.9, 0.02, 4.72], [-0.9, 0.02, 4.72]], lampSize: 0.15, tails: [[1.05, 0.1, -4.68], [-1.05, 0.1, -4.68]],
+    }
+}
+
+function jeep(): Model {
+    const white = 0xf1f0ea, navy = 0x1d2b4d, dark = 0x1c1e21, win = 0x2b3a44, len = 1.95
+    return {
+        body: [slab([[-len, -0.2], [-len, 0.5], [0.75, 0.5], [len - 0.08, 0.44], [len, 0.34], [len, -0.2]], 1.64, white), box(1.5, 0.08, 2.55, white, 0, 1.28, -0.5), box(1.66, 0.16, 3.7, navy, 0, 0.2, -0.05), box(1.6, 0.14, 0.12, dark, 0, -0.1, len + 0.04), box(1.6, 0.14, 0.12, dark, 0, -0.1, -len - 0.04), box(0.8, 0.24, 0.04, dark, 0, 0.22, len + 0.01), box(0.44, 0.12, 0.03, 0xf2f2ee, 0, 0.04, -len - 0.05), box(1.1, 0.05, 0.26, dark, 0, 1.34, -0.1),
+            ...both((s) => [box(0.08, 0.82, 0.08, white, s * 0.72, 0.88, 0.66, -0.2), box(0.08, 0.78, 0.09, white, s * 0.74, 0.88, -0.45), box(0.08, 0.78, 0.1, white, s * 0.74, 0.88, -1.7)])],
+        dull: [box(1.44, 0.68, 0.03, win, 0, 0.88, -1.72), box(1.3, 0.14, 0.5, 0x3a3d42, 0, 0.24, 0.02), box(1.3, 0.5, 0.12, 0x3a3d42, 0, 0.5, -0.27, -0.12), ...both((s) => [box(0.03, 0.62, 1.05, win, s * 0.73, 0.9, -1.08)])],
+        panes: [box(1.38, 0.72, 0.02, 0xffffff, 0, 0.88, 0.68, -0.2)], lamps: [[0.6, 0.22, len + 0.02], [-0.6, 0.22, len + 0.02]], lampSize: 0.12, tails: [[0.7, 0.2, -len - 0.02], [-0.7, 0.2, -len - 0.02]], bar: [-0.36, 0.55, 0.45],
+    }
+}
+const ball = (r: number, at: V3, scale: V3, color: number): Piece => ({ geo: new THREE.SphereGeometry(r, 20, 14), color, at, scale })
+const rod = (r0: number, r1: number, len: number, color: number, at: V3, turn: V3): Piece => ({ geo: new THREE.CylinderGeometry(r0, r1, len, 14), color, at, turn })
+/** In the city's own black and yellow. */
+function heli(): Model {
+    const black = 0x17181a, yellow = 0xf0b90b, grey = 0x7d8387
+    return {
+        body: [ball(1, [0, 0.2, -0.45], [0.88, 0.85, 1.35], yellow), box(1.5, 0.2, 2.6, black, 0, -0.42, 0.1), rod(0.13, 0.3, 3.9, black, [0, 0.62, -3.2], [-Math.PI / 2, 0, 0]), box(0.06, 1.15, 0.55, yellow, 0, 1, -5, -0.35), box(1.5, 0.05, 0.4, yellow, 0, 0.62, -4.5), box(0.62, 0.42, 1.2, black, 0, 1.12, -0.5), rod(0.06, 0.08, 0.6, grey, [0, 1.55, -0.3], [0, 0, 0]),
+            ...both((s) => [rod(0.045, 0.045, 3.4, grey, [s * 0.95, -0.98, 0], [Math.PI / 2, 0, 0]), box(0.05, 0.62, 0.05, grey, s * 0.84, -0.72, 0.8, 0, s * 0.35), box(0.05, 0.62, 0.05, grey, s * 0.84, -0.72, -0.8, 0, s * 0.35)])],
+        dull: [box(1.3, 0.14, 0.5, 0x5a2018, 0, -0.24, 0.42), box(1.3, 0.6, 0.12, 0x5a2018, 0, 0.1, 0.12, -0.1), box(1, 0.35, 0.15, 0x1d1e20, 0, -0.15, 1.35)],
+        panes: [ball(1, [0, 0.18, 0.75], [0.84, 0.8, 1.05], 0xffffff)], lamps: [[0, -0.45, 1.5]], lampSize: 0.13, tails: [[0, 1.5, -5.25]],
+        rotors: [{ at: [0, 1.85, -0.3], axis: 'y', fast: 1, blades: [box(0.28, 0.035, 8.4, 0x24262a, 0, 0, 0), box(8.4, 0.035, 0.28, 0x24262a, 0, 0, 0), rod(0.16, 0.16, 0.14, grey, [0, 0, 0], [0, 0, 0])] }, { at: [0.16, 0.95, -5], axis: 'x', fast: 2.3, blades: [box(0.03, 1.3, 0.12, 0x24262a, 0, 0, 0), box(0.03, 0.12, 1.3, 0x24262a, 0, 0, 0)] }],
+    }
+}
+function plane(): Model {
+    const white = 0xf3efe4, orange = 0xe0702a, green = 0x2f7d4f, dark = 0x23262a
+    return {
+        body: [slab([[-3.6, 0.35], [-3.6, 0.62], [-1.2, 0.72], [1.4, 0.6], [2.7, 0.42], [2.9, 0.15], [2.75, -0.2], [1.2, -0.4], [-0.8, -0.35]], 1.05, white), box(1.08, 0.12, 4.6, orange, 0, 0.3, 0.2), slab([[-0.35, 1.26], [-0.2, 1.36], [0.9, 1.4], [1.15, 1.3], [1, 1.24]], 9.2, white), ...both((s) => [box(1.1, 0.1, 1.36, s > 0 ? orange : green, s * 4.1, 1.33, 0.42), box(0.05, 1.7, 0.07, dark, s * 1.05, 0.55, 0.5, 0, -s * 0.65), box(0.06, 0.62, 0.07, white, s * 0.48, 0.95, 1.1, -0.45), box(0.06, 0.62, 0.07, white, s * 0.48, 0.95, -0.55, 0.3), box(0.07, 0.62, 0.09, dark, s * 0.72, -0.4, 1.1, 0, s * 0.85)]), box(3.1, 0.07, 0.75, white, 0, 0.6, -3.35), box(0.07, 1.15, 0.8, orange, 0, 1.1, -3.4, -0.3), box(0.06, 0.4, 0.06, dark, 0, 0.1, -2.95)],
+        dull: [box(0.9, 0.14, 0.5, 0x3a3d42, 0, 0.0, 0.1), box(0.9, 0.55, 0.12, 0x3a3d42, 0, 0.32, -0.2, -0.12)],
+        panes: [box(0.95, 0.6, 0.02, 0xffffff, 0, 0.95, 1.12, -0.45), ...both((s) => [box(0.02, 0.55, 1.45, 0xffffff, s * 0.5, 0.97, 0.25)])], lamps: [[0, -0.05, 2.87]], lampSize: 0.1, tails: [[0, 1.6, -3.85]],
+        rotors: [{ at: [0, 0.2, 3.02], axis: 'z', fast: 1.7, blades: [box(0.16, 1.9, 0.05, dark, 0, 0, 0), rod(0.05, 0.16, 0.3, orange, [0, 0, 0.1], [Math.PI / 2, 0, 0])] }],
+    }
+}
+let word: THREE.MeshStandardMaterial | null = null
+/** The name on the doors, and the lights on the roof. */
+function badge(root: THREE.Group) {
+    word ??= new THREE.MeshStandardMaterial({ roughness: 0.6, map: paint(256, 64, (c) => { c.fillStyle = '#1d2b4d'; c.fillRect(0, 0, 256, 64); c.fillStyle = '#fff'; c.font = '800 48px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('POLICE', 128, 35, 240) }) })
+    for (const s of [1, -1]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.22), word); m.position.set(s * 0.845, 0.2, -0.15); m.rotation.y = s * Math.PI / 2; root.add(m) }
+    return [[0.28, 0xff2412], [-0.28, 0x2a5cff]].map(([x, c]) => { const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.1 }), o = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.2), m); o.position.set(x, 1.43, -0.1); root.add(o); return m })
+}
+
+function build(kind: Kind, colour = COLOURS[Math.floor(Math.random() * COLOURS.length)]) {
+    const m = kind === 'auto' ? auto() : kind === 'bus' ? bus() : kind === 'jeep' ? jeep() : kind === 'heli' ? heli() : kind === 'plane' ? plane() : saloon(kind === 'taxi', colour), spec = SPEC[kind], root = new THREE.Group()
+    const add = (p: Piece[], mat: THREE.Material, cast = true) => { const o = new THREE.Mesh(join(p), mat); o.castShadow = cast; o.receiveShadow = cast; root.add(o); return o }
+    const soft = [add(m.body, shine)]; if (m.dull) soft.push(add(m.dull, painted)); const panes = add(m.panes, glass, false)
+    const lights = add(m.lamps.map((at) => ({ geo: new THREE.CylinderGeometry(m.lampSize, m.lampSize * 0.85, 0.06, 16), color: 0xffffff, at, turn: [Math.PI / 2, 0, 0] })), lamp, false)
+    const tail = new THREE.MeshStandardMaterial({ color: 0x7a1010, emissive: 0xff2010, emissiveIntensity: 0.15 }); add(m.tails.map((at) => ({ geo: new THREE.BoxGeometry(0.13, 0.1, 0.03), color: 0xffffff, at })), tail, false)
+    const light = new THREE.Mesh(new THREE.PlaneGeometry(4.2 * spec.half[0] / 0.7, 11), beam); light.rotation.set(-Math.PI / 2, 0, Math.PI); if (!m.rotors) root.add(light); light.position.set(0, -0.34 - (kind === 'bus' ? 0.35 : 0), spec.half[2] + 5.4)
+    const rotors = (m.rotors || []).map((r) => { const o = new THREE.Mesh(join(r.blades), painted); o.position.set(...r.at); o.castShadow = true; root.add(o); return { o, axis: r.axis, fast: r.fast } })
+    let bar: THREE.Object3D | null = null
+    if (m.bar) {
+        bar = new THREE.Group(); bar.position.set(...m.bar); root.add(bar)
+        const ring = kind === 'auto' ? join([{ geo: new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), color: 0x55585c, turn: [0, 0, Math.PI / 2] }, { geo: new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8), color: 0x55585c, at: [0, -0.28, 0.08], turn: [-0.25, 0, 0] }]) : join([{ geo: new THREE.TorusGeometry(0.18, 0.016, 8, 22), color: 0x111111 }, box(0.34, 0.02, 0.02, 0x111111, 0, 0, 0)])
+        const w = new THREE.Mesh(ring, painted); if (kind !== 'auto') w.rotation.x = -0.45; bar.add(w)
+    }
+    const r = spec.radius, wide = kind === 'bus' ? 0.26 : kind === 'auto' ? 0.12 : 0.17, tyre = join([{ geo: new THREE.CylinderGeometry(r, r, wide, 20), color: 0x131313, turn: [0, 0, Math.PI / 2] }, { geo: new THREE.CylinderGeometry(r * 0.55, r * 0.55, wide + 0.02, 12), color: 0xa9adb1, turn: [0, 0, Math.PI / 2] }, box(wide + 0.03, r * 0.9, 0.05, 0x55585c, 0, 0, 0)])
+    const wheels = spec.shown.map(() => { const turn = new THREE.Group(), spin = new THREE.Mesh(tyre, painted); spin.castShadow = true; turn.add(spin); root.add(turn); return { turn, spin } })
+    soft.push(lights); return { soft, panes, root, bar, tail, wheels, rotors, flash: kind === 'jeep' ? badge(root) : null }
+}
+
+export class Vehicle {
+    kind: Kind; spec: Spec; body: RAPIER.RigidBody; sim: RAPIER.DynamicRayCastVehicleController; track: Track; parts: ReturnType<typeof build>
+    speed = 0 // forwards, m/s
+    crash = 0 // how hard the last step stopped it, m/s
+    paintColour: number
+    gas = 0 // for the sound of the engine
+    driver: THREE.Object3D | null = null // the figure at the wheel, when somebody of the city drives
+    role: 'police' | 'rival' | null = null; siren = false
+    tough = false; boost = 1; lost = false // tough, boost: cheat codes. lost: its driver was pulled out
+    harm = 0; fire = 0; sliding = false // harm: 0 new, 1 a wreck. fire: seconds it still burns
+    /** The last knock, for sparks and noise; the game takes it away. */
+    hit: { at: THREE.Vector3; way: THREE.Vector3; hard: number; glass: boolean } | null = null
+    private whole: THREE.BufferGeometry[] | null = null; private rest = 0
+    private before = new THREE.Vector3(); private steer = 0; private spin = 0; private lift: number[] = []
+
+    constructor(scene: THREE.Object3D, world: RAPIER.World, kind: Kind, at: THREE.Vector3, yaw = 0, colour?: number) {
+        this.kind = kind; const s = this.spec = SPEC[kind]; this.paintColour = kind === 'taxi' ? 0xf0b90b : kind === 'auto' ? 0xf2b705 : kind === 'bus' ? 0xb3231d : kind === 'heli' ? 0xf0b90b : colour ?? 0xe9e6df; this.parts = build(kind, colour); scene.add(this.parts.root); this.lift = s.wheels.map(() => s.rest)
+        const [x, y, z] = s.half, m = s.mass, i = (a: number, b: number) => m / 3 * (a * a + b * b) * 1.15
+        this.body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y + 0.75, at.z).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)).setCcdEnabled(true).setCanSleep(false).setAngularDamping(0.6)
+            .setAdditionalMassProperties(m, { x: 0, y: s.hub - 0.2, z: -0.05 }, kind === 'auto' ? { x: 230, y: 240, z: 110 } : { x: i(y + 0.3, z), y: i(x, z), z: i(x, y + 0.35) }, { x: 0, y: 0, z: 0, w: 1 }))
+        const part = (h: V3, px: number, py: number, pz: number) => world.createCollider(RAPIER.ColliderDesc.roundCuboid(h[0] - 0.05, h[1] - 0.05, h[2] - 0.05, 0.05).setTranslation(px, py, pz).setDensity(0).setFriction(0.25).setRestitution(0.15).setCollisionGroups(GROUP.vehicle), this.body)
+        part(s.half, 0, s.low, -0.05 * +(kind === 'auto')); part(s.cabin.half, ...s.cabin.at)
+        this.sim = world.createVehicleController(this.body); this.sim.indexUpAxis = 1; this.sim.setIndexForwardAxis = 2
+        s.wheels.forEach((w, k) => {
+            this.sim.addWheel({ x: w.x, y: s.hub, z: w.z }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, s.rest, s.radius)
+            this.sim.setWheelSuspensionStiffness(k, 38); this.sim.setWheelSuspensionCompression(k, 3.2); this.sim.setWheelSuspensionRelaxation(k, 4.5); this.sim.setWheelMaxSuspensionForce(k, m * 60)
+            this.sim.setWheelMaxSuspensionTravel(k, 0.2); this.sim.setWheelFrictionSlip(k, 2.4); this.sim.setWheelSideFrictionStiffness(k, 0.9)
+        })
+        this.track = new Track(this.body)
+    }
+
+    up() { return new THREE.Vector3(0, 1, 0).applyQuaternion(this.body.rotation() as THREE.Quaternion).y }
+    yaw() { const f = this.point(0, 0, 1).sub(this.body.translation() as THREE.Vector3); return Math.atan2(f.x, f.z) }
+    /** From inside the vehicle to the world. */
+    point(x: number, y: number, z: number) { return new THREE.Vector3(x, y, z).applyQuaternion(this.body.rotation() as THREE.Quaternion).add(this.body.translation() as THREE.Vector3) }
+    /** How far a point is from the sides, on the ground. */
+    gap(at: { x: number; y: number; z: number }) { const p = new THREE.Vector3(at.x, at.y, at.z).sub(this.body.translation() as THREE.Vector3).applyQuaternion(new THREE.Quaternion().copy(this.body.rotation() as THREE.Quaternion).invert()); return Math.hypot(Math.max(0, Math.abs(p.x) - this.spec.half[0]), Math.max(0, Math.abs(p.z) - this.spec.half[2])) }
+    private rim() { const [x, , z] = this.spec.half; return [[x, z], [-x, z], [x, -z], [-x, -z], [0, z], [0, -z], [x, 0], [-x, 0]].map(([a, b]) => this.point(a, 0, b)) }
+    touches(o: Vehicle) { return this.rim().some((p) => o.gap(p) < 0.45) || o.rim().some((p) => this.gap(p) < 0.45) }
+    velocity() { return new THREE.Vector3().copy(this.body.linvel() as THREE.Vector3) }
+    /** The largest angle of the front wheels at this speed. */
+    lock() { return this.spec.lock / (1 + Math.pow(Math.abs(this.speed) / 7, 1.6)) }
+
+    /** gas and turn: -1 to 1. hold: the brake, 0 to 1. */
+    drive(gas: number, turn: number, drift: boolean, hold = 0) {
+        const s = this.spec, v = this.speed, unit = s.mass / 360; this.gas = gas
+        this.steer = damp(this.steer, turn * this.lock(), 9, STEP)
+        const against = gas !== 0 && v * gas < -0.6, limit = gas < 0 ? 5 : s.top * this.boost
+        this.sliding = (drift || against) && Math.abs(v) > 6; const push = against || hold > 0.05 ? 0 : (1 - this.harm * 0.35) * gas * s.pull * this.boost * s.mass / 2 * clamp(1 - Math.abs(v) / limit, 0, 1)
+        const brake = unit * (hold > 0.05 ? 12 * hold : against ? 24 : drift && gas <= 0 ? 15 : gas === 0 ? 4.5 : 0), firm = against || drift && gas <= 0
+        s.wheels.forEach((w, i) => {
+            this.sim.setWheelEngineForce(i, !w.steer && !drift ? push : 0)
+            this.sim.setWheelBrake(i, drift && !w.steer ? (gas > 0 ? 5 : 15) * unit : brake)
+            this.sim.setWheelSteering(i, w.steer ? this.steer : 0)
+            this.sim.setWheelFrictionSlip(i, drift && !w.steer ? (Math.abs(turn) > 0.1 || gas > 0 ? 0.9 : 2.6) : firm ? 4 : 2.4)
+        })
+        this.before.copy(this.body.linvel() as THREE.Vector3)
+        this.sim.updateVehicle(STEP, undefined, GROUP.wheel)
+        this.parts.tail.emissiveIntensity = against || drift || hold > 0.05 && Math.abs(v) > 0.3 ? 2.2 : 0.15
+    }
+
+    /** Remembers the speed before the step, to see afterwards how hard something stopped it. */
+    protected startStep() { this.before.copy(this.body.linvel() as THREE.Vector3) }
+
+    after() {
+        this.track.save()
+        const now = this.velocity(), fwd = this.point(0, 0, 1).sub(this.body.translation() as THREE.Vector3)
+        this.crash = Math.hypot(now.x - this.before.x, now.z - this.before.z); this.rest -= STEP
+        if (this.crash > 3 && this.rest <= 0) this.strike(new THREE.Vector3(this.before.x - now.x, 0, this.before.z - now.z).normalize(), this.crash)
+        this.speed = now.dot(fwd); this.spin += this.speed / this.spec.radius * STEP
+        const len = (i: number) => this.sim.wheelSuspensionLength(i) ?? this.spec.rest
+        this.lift = this.kind === 'auto' ? [len(0), len(1), (len(2) + len(3)) / 2] : [len(0), len(1), len(2), len(3)]
+    }
+
+    park(at: THREE.Vector3, yaw: number) {
+        this.mend()
+        const none = { x: 0, y: 0, z: 0 }; this.body.setTranslation({ x: at.x, y: at.y + this.rideHeight() + 0.1, z: at.z }, true); this.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), true); this.body.setLinvel(none, true); this.body.setAngvel(none, true); this.track.save(); this.track.save(); this.crash = 0; this.before.set(0, 0, 0); this.steer = 0
+    }
+    rideHeight() { const s = this.spec; return s.radius + s.rest - s.hub - 0.1 }
+
+    /** Where the engine is, from the middle. */
+    nose() { return this.spec.half[2] * (this.kind === 'auto' ? -0.75 : this.kind === 'heli' ? -0.2 : 0.72) }
+
+    /** Something hard on that side: a dent, and harm. way: from the middle of the vehicle to what it hit. */
+    strike(way: THREE.Vector3, hard: number) {
+        if (this.tough) return
+        this.rest = 0.15; const inv = new THREE.Quaternion().copy(this.body.rotation() as THREE.Quaternion).invert(), d = way.clone().applyQuaternion(inv).setY(0).normalize(), [hx, hy, hz] = this.spec.half
+        const k = Math.min(hx / Math.max(1e-3, Math.abs(d.x)), hz / Math.max(1e-3, Math.abs(d.z))), at = d.clone().multiplyScalar(k); if (Math.abs(d.z) > 0.7) at.x = clamp(at.x + (Math.random() - 0.5) * hx, -hx, hx); else at.z = clamp(at.z + (Math.random() - 0.5) * hz * 0.8, -hz, hz); at.y = hy * 0.3
+        const was = this.harm; this.harm = Math.min(1, this.harm + (hard - 1.5) / (this.kind === 'bus' ? 60 : 38)); if (this.harm >= 0.8 && was < 0.8) { this.fire = 14; this.scorch() }
+        this.dent(at, d.clone().negate(), Math.min(0.55, hard * 0.036), Math.min(1.7, 0.75 + hard * 0.045) * (this.kind === 'bus' ? 1.4 : 1))
+        const glassy = this.parts.panes.visible && hard > 7; if (glassy) this.parts.panes.visible = false; this.hit = { at: this.point(at.x, at.y, at.z), way: way.clone().negate(), hard, glass: glassy }
+    }
+    private own() {
+        if (this.whole) return; this.whole = this.parts.soft.map((o) => o.geometry); const fine = new TessellateModifier(this.kind === 'bus' ? 0.5 : 0.22, 6)
+        for (const o of this.parts.soft) { const g = fine.modify(o.geometry); g.userData.from = (g.getAttribute('position').array as Float32Array).slice(); o.geometry = g }
+    }
+    /** Pushes the sheet metal in around a point. */
+    private dent(at: THREE.Vector3, way: THREE.Vector3, deep: number, wide: number) {
+        this.own(); for (const o of this.parts.soft) {
+            const g = o.geometry, p = g.getAttribute('position') as THREE.BufferAttribute, n = g.getAttribute('normal') as THREE.BufferAttribute, a = p.array as Float32Array, from = g.userData.from as Float32Array, A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3()
+            for (let i = 0; i < p.count; i += 3) {
+                let moved = false
+                for (let j = i * 3; j < i * 3 + 9; j += 3) {
+                    const x = from[j], y = from[j + 1], z = from[j + 2], d = Math.hypot(x - at.x, (y - at.y) * 0.7, z - at.z) / wide; if (d >= 1) continue
+                    const w = (1 - d * d) ** 1.5, crease = Math.sin(x * 7.5 + y * 3 + 0.6) * Math.sin(z * 8 - y * 4), f = deep * w * (1 + crease * 0.3), all = (k: number, by: number) => { a[k] = clamp(a[k] + by, from[k] - 0.5, from[k] + 0.5) } // the same corner always moves the same way, so nothing tears
+                    all(j, way.x * f + crease * deep * w * 0.08); all(j + 1, (crease * 0.16 + (y > at.y ? 0.1 : 0)) * deep * w); all(j + 2, way.z * f); moved = true
+                }
+                if (moved) { A.fromArray(a, i * 3); B.fromArray(a, i * 3 + 3); C.fromArray(a, i * 3 + 6); B.sub(A); C.sub(A); B.cross(C).normalize(); if (B.lengthSq() > 0.5) for (let k = 0; k < 3; k++) n.setXYZ(i + k, B.x, B.y, B.z) }
+            }
+            p.needsUpdate = n.needsUpdate = true; g.computeBoundingSphere()
+        }
+    }
+    /** Black from the flames, most of all near the engine. */
+    private scorch(all = false) { this.own(); for (const o of this.parts.soft) { const p = o.geometry.getAttribute('position'), c = o.geometry.getAttribute('color'); if (!c) continue; for (let i = 0; i < p.count; i++) { const k = all ? 0.16 : clamp(Math.abs(p.getZ(i) - this.nose()) / this.spec.half[2] / 0.9, 0.22, 1); c.setXYZ(i, c.getX(i) * k, c.getY(i) * k, c.getZ(i) * k) } c.needsUpdate = true } }
+    /** Blown up: what is left is black, and jumps. */
+    boom() { this.fire = 0; this.harm = 1; this.scorch(true); this.parts.panes.visible = false; const m = this.spec.mass; this.body.applyImpulse({ x: 0, y: m * 6.5, z: 0 }, true); this.body.applyTorqueImpulse({ x: m * (Math.random() - 0.5) * 2, y: 0, z: m * (Math.random() - 0.5) * 2 }, true) }
+    /** As good as new. */
+    mend() { this.harm = this.fire = 0; this.hit = null; this.parts.panes.visible = true; if (this.whole) { this.parts.soft.forEach((o, i) => { o.geometry.dispose(); o.geometry = this.whole![i] }); this.whole = null } }
+
+    /** Takes the vehicle out of the game, until back(). */
+    stow() { this.body.setEnabled(false); this.parts.root.visible = false }
+    back() { this.body.setEnabled(true); this.parts.root.visible = true }
+
+    setUpright() {
+        const p = this.body.translation(), y = this.yaw()
+        this.body.setTranslation({ x: p.x, y: p.y + 0.9, z: p.z }, true); this.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), y), true)
+        this.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+    }
+
+    draw(a: number) {
+        this.track.read(a, this.parts.root.position, this.parts.root.quaternion)
+        this.parts.wheels.forEach((w, i) => { const at = this.spec.shown[i]; w.turn.position.set(at.x, this.spec.hub - this.lift[i], at.z); w.turn.rotation.y = at.steer ? this.steer : 0; w.spin.rotation.x = this.spin })
+        if (this.parts.flash) { const on = Math.floor(performance.now() / 130) % 4; this.parts.flash.forEach((m, i) => { m.emissiveIntensity = this.siren && on >> 1 === i ? 4 : 0.1 }) }
+        if (this.parts.bar) { if (this.kind === 'auto') this.parts.bar.rotation.y = this.steer * 1.4; else this.parts.bar.children[0].rotation.z = -this.steer * 3 }
+    }
+}
