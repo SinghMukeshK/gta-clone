@@ -13,7 +13,10 @@ import type { Burst } from './effects.ts'
 import type { Noise } from './sound.ts'
 import type { Prop } from './props.ts'
 import type { Rail } from './rail.ts'
-import { CAST, type Who } from './looks.ts'
+import { dressed, outfits, type Wear, type Who } from './looks.ts'
+import { Family, chairAt, type House } from './family.ts'
+import { CHANNELS, Chore, DESK, SHIFTS, Screens, repair } from './household.ts'
+import { CHAIRS, WARDROBES, type Screen, type Seat } from './rooms.ts'
 import type { Express } from './express.ts'
 import { Cooking, DISHES, GOODS, MOST, firstFood, type Good } from './kitchen.ts'
 
@@ -32,7 +35,7 @@ export type Place = {
     /** The streets to drive on; without them there is no traffic. */
     net?: Net; ways?: Ways; named?: { name: string; at: THREE.Vector3 }[]
     /** The villa: its rooms, and what moves in them. */
-    home?: { door: { at: THREE.Vector3; yaw: number }; room(p: THREE.Vector3): string; under(p: THREE.Vector3): boolean; beds: Bed[]; stove: { top: THREE.Vector3; stand: THREE.Vector3; yaw: number; show(cook: Cooking | null, dt: number): void }; live(feet: THREE.Vector3, body: THREE.Mesh, dt: number): void }
+    home?: House & { screens: Screen[]; door: { at: THREE.Vector3; yaw: number }; water(p: THREE.Vector3): number | null; stove: { top: THREE.Vector3; stand: THREE.Vector3; yaw: number; show(cook: Cooking | null, dt: number): void }; live(feet: THREE.Vector3, body: THREE.Mesh, dt: number): void }
     /** The local trains. */
     rail?: Rail
     /** the long-distance trains at the station, for the map */ express?: { trains: Express[]; at(p: { x: number; z: number }): Express | null; draw(): void; places(): number[][] }
@@ -75,7 +78,13 @@ export class Game {
     /** What is at home to cook with, and for how many hours the last meal still gives strength: one runs faster then. */
     food = firstFood(); fed = 0; cook: Cooking | null = null; private heard = 0
     /** The list that is open: what the cart sells, or what can be cooked. */
-    list: 'cart' | 'stove' | null = null
+    list: 'cart' | 'stove' | 'wardrobe' | 'tv' | 'desk' | null = null
+    /** At home: the family, the televisions and computers, where the player sits, and what is being worked on. */
+    family: Family | null = null; screens: Screens | null = null; sat: { seat: Seat; from: THREE.Vector3; tv: number; pc: number } | null = null; chore: Chore | null = null; private bench: Vehicle | null = null
+    /** The time in the city, as the one who keeps it says; skip: hours that work took. */
+    clock = 11; day = 1; skip = 0; desk = { day: 0, done: 0 }
+    /** What somebody at home says. */
+    said: { who: string; words: string; left: number; at: THREE.Vector3 } | null = null; private telly = 0; private told = false
     money = 0; changed = false // changed: there is something to save
     /** What came in and went out, newest first. */
     book: { what: string; sum: number }[] = []
@@ -88,7 +97,10 @@ export class Game {
     private mending = 0; private scene: THREE.Object3D; private ordered = new Map<Kind, Vehicle>(); private heads = false
     /** Who the player is. */
     who: Who = 'dev'
-    become(who: Who) { if (who === this.who) return; this.who = who; this.me.wear(CAST[who].look) }
+    become(who: Who) { if (who === this.who) return; this.who = who; this.me.wear(dressed(who, this.wear)) }
+    /** What the player has on, from a wardrobe at home. */
+    wear: Wear = ''
+    dress(wear: Wear) { if (wear === this.wear) return; this.wear = wear; this.me.wear(dressed(this.who, wear)); this.changed = true }
     readonly fleet: Vehicle[] = []
     /** The express train the player drives; driving is false meanwhile. */
     train: Express | null = null
@@ -100,7 +112,7 @@ export class Game {
         this.world.timestep = STEP; this.scene = scene
         const place = this.place = build(scene, this.world); this.props = place.props
         this.cars = place.parked.map((a) => new Vehicle(scene, this.world, a.kind, a.at, a.yaw)); this.car = this.cars[0]
-        this.me = new Person(scene, this.world, CAST.dev.look, place.start, true); this.me.yaw = place.look
+        this.me = new Person(scene, this.world, dressed('dev', ''), place.start, true); this.me.yaw = place.look
         this.safe.copy(place.start); this.world.step(); place.update(place.start, true); this.world.step()
         for (let i = 0; i < place.crowd; i++) {
             const who = new Person(scene, this.world, LOOKS[i % LOOKS.length], place.start), w: Walker = { who, points: [], loop: false, next: 0, way: 1, pace: 1.2 + ((i * 37) % 100) / 140, aside: 1.2, scared: 0, stuck: 0, hits: 0, hitAt: 0 }
@@ -117,6 +129,7 @@ export class Game {
         if (place.ways) { this.police = new Police(scene, this); this.jobs = new Jobs(scene, this) }
         for (const p of place.pads || []) { const v = new Aircraft(scene, this.world, p.kind, p.at, p.yaw, place.area!); v.park(p.at, p.yaw); this.aircraft.push(v); this.cars.push(v) }
         for (const f of place.fleet || []) { const v = new Vehicle(scene, this.world, f.kind, f.at, f.yaw, f.colour); v.base = { at: f.at, yaw: f.yaw }; v.stow(); this.fleet.push(v) } this.keep(place.start)
+        if (place.home) { const h = place.home, s = this.screens = new Screens(scene, h.screens, h.at, h.yaw); this.family = new Family(scene, this.world, h); for (const [x, z, on] of [[-10.5, -4.38, 1], [-17.9, -4.38, 3]]) { const i = s.near(h.at(x, 0.25, z + 1)); if (i >= 0) s.on[i] = on } }
         for (const a of this.cars) a.track.save()
     }
     /** Those with a place of their own stand there when the player is near, and are put away when nobody is. */
@@ -197,13 +210,16 @@ export class Game {
         for (const c of this.cows) if (c.step(me.centre()) && me.state === 'up') { const d = me.pos.clone().sub(c.pos()).setY(0).normalize(); me.knock(d.multiplyScalar(6.5).setY(4)); this.shake = 0.8; this.noise('thud', me.centre()) }
         const auto = this.car
         if (input.horn && this.driving) { if (auto.parts.flash) auto.siren = !auto.siren; else this.beep(auto); for (const w of this.walkers) { const d = w.who.pos.clone().sub(auto.body.translation() as THREE.Vector3), f = auto.velocity().setY(0); if (d.length() < 14 && d.normalize().dot(f.normalize()) > 0.6) w.scared = Math.max(w.scared, 0.8) } }
-        if (this.list && !(this.list === 'cart' ? this.canBuy() : this.canCook())) this.list = null
+        if (this.list && !this.open()) this.list = null
+        if (this.said && ((this.said.left -= STEP) < 0 || this.said.at.distanceTo(me.pos) > 6)) this.said = null
         if (this.sleeper) this.dream()
+        else if (this.chore) this.atWork(input)
+        else if (this.sat) { if (input.x || input.z || input.jump) this.getUp() }
         else if (this.cook) this.atStove(input)
         else if (this.train) { const t = this.train; t.drive(input.z); this.ride(); if (t.say) { this.notice = t.say; t.say = '' } if (input.horn) this.noise('train', me.centre(), 5); for (const { who } of this.folk()) if (t.hits(who)) this.noise('thud', who.centre(), 1.2) }
         else if (this.flying) this.flying.fly(input.z, -input.x, input.lift); else if (this.driving) auto.drive(input.z, -input.x, input.drift); else this.onFoot(input)
         for (const w of this.walkers) this.stroll(w)
-        this.police?.step(); this.jobs?.step()
+        this.police?.step(); this.jobs?.step(); this.family?.step(this.clock, { pos: me.centre().setY(me.centre().y - 0.9), up: me.state === 'up' && !this.driving }); this.indoors()
         this.wreck(); this.place.rail?.step(this)
         this.world.step()
         for (const f of this.place.fallen || []) f.track.save()
@@ -316,15 +332,16 @@ export class Game {
     private onFoot(input: Input) {
         const me = this.me
         if (input.flop && me.state === 'up') { me.knock(me.vel.clone().multiplyScalar(1.15).setY(2.5)); return }
+        const dry = me.depth; me.wade(this.place.home?.water(me.pos) ?? null); if (dry <= 0.3 && me.depth > 0.3) { this.noise('splash', me.pos); this.burst('splash', V().copy(me.pos).setY(me.pos.y + me.depth), V().set(0, 1, 0), 6) }
         const want = V().set(-input.x, 0, input.z); if (want.lengthSq() > 1) want.normalize()
-        want.applyAxisAngle(new THREE.Vector3(0, 1, 0), input.yaw).multiplyScalar(input.run ? this.perks.has('RUSH') ? 12 : this.fed > 0 ? 8 : 6.6 : 3)
+        want.applyAxisAngle(new THREE.Vector3(0, 1, 0), input.yaw).multiplyScalar((input.run ? this.perks.has('RUSH') ? 12 : this.fed > 0 ? 8 : 6.6 : 3) * (me.swims ? 0.45 : 1))
         // A jump still counts just after leaving an edge, or when pressed just before landing.
         this.hopLeft = me.grounded ? 0.1 : this.hopLeft - STEP; this.jumpAsked = input.jump ? 0.12 : this.jumpAsked - STEP
         const jump = this.jumpAsked > 0 && this.hopLeft > 0; if (jump) this.jumpAsked = this.hopLeft = 0
         if (input.punch && me.punch()) { const near = this.inReach(2.4, 0); if (near) me.yaw = Math.atan2(near.pos.x - me.pos.x, near.pos.z - me.pos.z) }
         if (jump) this.noise('jump', me.pos)
         me.sure = this.perks.has('JUMP'); me.walk(want, jump)
-        if (me.grounded && me.state === 'up' && (this.paces += Math.hypot(me.vel.x, me.vel.z) * STEP) > (input.run ? 1.5 : 0.85)) { this.paces = 0; this.noise('step', me.pos) }
+        if (me.grounded && me.state === 'up' && (this.paces += Math.hypot(me.vel.x, me.vel.z) * STEP) > (input.run ? 1.5 : 0.85)) { this.paces = 0; this.noise(me.depth > 0.1 ? 'paddle' : 'step', me.pos); if (me.swims) this.burst('splash', V().copy(me.pos).setY(me.pos.y + me.depth), V().set(0, 1, 0), 1) }
         if (me.state === 'up' && me.fistLands()) this.hit()
     }
 
@@ -389,6 +406,7 @@ export class Game {
     }) || null }
     private sleep(bed: Bed) {
         if (this.police?.stars) { this.notice = 'Not while the police are after you'; return } if (this.jobs?.now) { this.notice = 'Finish the job first'; return }
+        if (this.family?.asleep(this.place.home!.beds.indexOf(bed))) { this.notice = 'Somebody sleeps here. Your bed is in the first-floor bedroom'; return }
         this.sleeper = { bed, t: 0, from: this.me.pos.clone(), yaw: this.me.yaw }; this.me.ride(); this.me.lying = true; this.settle(0)
     }
     /** A step of the night; whatever keys are pressed. */
@@ -406,7 +424,58 @@ export class Game {
     /** How dark it is before the eyes of the sleeper, 0 to 1. */
     get veil() { const t = this.sleeper?.t; return t === undefined ? 0 : t < NIGHT.dawn ? smooth((t - NIGHT.dark) / 1) : 1 - smooth((t - NIGHT.light) / 1) }
     /** Out of the bed, also in the middle of the night. */
-    private rise() { const s = this.sleeper; if (!s) return; this.sleeper = null; this.me.lying = false; this.me.stepOut(s.bed.side.clone(), s.bed.yaw) }
+    private rise() { this.chore = null; this.bench = null; this.said = null; if (this.sat) this.getUp(); if (this.list === 'wardrobe' || this.list === 'tv' || this.list === 'desk') this.list = null; if (this.me.doing && !this.cook) this.me.doing = ''; const s = this.sleeper; if (!s) return; this.sleeper = null; this.me.lying = false; this.me.stepOut(s.bed.side.clone(), s.bed.yaw) }
+
+    /** The wardrobe in front of the player. */
+    private closet() { const { me } = this, h = this.place.home; return h && WARDROBES.find((w) => { const p = h.at(w.x, w.y, w.z).add(V().set(Math.sin(h.yaw + w.turn), 0, Math.cos(h.yaw + w.turn)).multiplyScalar(0.95)); return Math.abs(p.y - me.pos.y) < 0.6 && Math.hypot(p.x - me.pos.x, p.z - me.pos.z) < 0.78 }) }
+    /** The television the player looks at. */
+    private get set() { return this.sat ? this.sat.tv : this.screens?.near(this.me.pos) ?? -1 }
+    private get shifts() { return this.desk.day === this.day ? this.desk.done : 0 }
+    /** Whether the open list still belongs to where the player is. */
+    private open() { switch (this.list) { case 'cart': return this.canBuy(); case 'stove': return this.canCook(); case 'wardrobe': return this.me.state === 'up' && !!this.closet(); case 'tv': return this.set >= 0; case 'desk': return !!this.sat && this.sat.pc >= 0; default: return false } }
+    /** What the house offers right here: somebody to talk to, clothes, a computer, a television, a seat. */
+    offer(): { say: string; short: string; run(): void } | null {
+        const { me, place: { home }, screens, family } = this; if (!home || !screens || me.state !== 'up' || this.driving || this.train || this.list || this.chore || this.cook || me.pos.distanceTo(home.at(0, 0, 0)) > 40) return null
+        const kin = family?.near(me.pos), name = kin?.who.who.name.split(',')[0], d = kin && V().copy(kin.who.who.pos).sub(me.pos).setY(0).normalize(), talk = kin ? { say: `talk to ${name}`, short: 'Talk', run: () => { const [who, words] = family!.talk(kin.who); this.said = { who, words, left: 2.5 + words.length * 0.055, at: me.pos.clone() }; const p = kin.who.who.pos; me.yaw = Math.atan2(p.x - me.pos.x, p.z - me.pos.z); this.noise('voice', p, 1, kin.who.kin === 'brother' ? 1.7 : ['mom', 'sister', 'aunt', 'grandmother'].includes(kin.who.kin) ? 1.4 : 0.9) } } : null
+        if (talk && d && kin!.far < 1.5 && d.x * Math.sin(me.yaw) + d.z * Math.cos(me.yaw) > 0.6) return talk
+        const closet = this.closet(); if (closet) return { say: 'change your clothes', short: 'Clothes', run: () => { this.list = 'wardrobe'; me.vel.set(0, 0, 0); me.yaw = home.yaw + closet.turn; this.noise('door', me.centre(), 0.5) } }
+        const by = (s: Seat, far: number) => { const p = home.at(s.x, s.y, s.z); return Math.abs(p.y - me.pos.y) < 0.6 && Math.hypot(p.x - me.pos.x, p.z - me.pos.z) < far }
+        const chair = [CHAIRS.study, CHAIRS.laptop].find((s) => by(s, 1.25)); if (chair) return { say: 'work on the computer', short: 'Computer', run: () => { if (this.police?.stars) { this.notice = 'Not while the police are after you'; return } if (this.jobs?.now) { this.notice = 'Finish the job first'; return } this.sitDown(chair, 'type'); this.list = 'desk' } }
+        if (screens.near(me.pos) >= 0) return { say: 'watch TV', short: 'TV', run: () => { this.list = 'tv'; me.vel.set(0, 0, 0) } }
+        const sofa = [CHAIRS.living[1], CHAIRS.theatre[1], CHAIRS.back[1], CHAIRS.hall[1]].find((s) => by(s, 1.35)); if (sofa) return { say: 'sit down and watch TV', short: 'Sit', run: () => { this.sitDown(sofa, 'sit'); if (this.sat!.tv >= 0) this.list = 'tv' } }
+        return talk
+    }
+    private sitDown(seat: Seat, doing: Person['doing']) {
+        const { me } = this, c = chairAt(this.place.home!, seat, 1), eye = c.floor.clone().addScaledVector(V().set(Math.sin(c.yaw), 0, Math.cos(c.yaw)), 1.6), s = this.screens!
+        this.sat = { seat, from: me.pos.clone(), tv: doing === 'sit' ? s.near(eye, 6.5) : -1, pc: doing === 'type' ? s.computer(c.floor) : -1 }; me.yaw = c.yaw; me.rest(c.at, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), c.yaw), 'sit', false, c.floor)
+    }
+    private getUp() { const s = this.sat; if (!s) return; this.sat = null; this.list = null; if (this.me.state === 'riding') this.me.stand(this.me.freeSpot(s.from), this.me.yaw) }
+    /** The front end of a vehicle. */
+    private front(v: Vehicle) { return v.point(0, 0, v.spec.half[2]) }
+    /** A damaged vehicle in the garage at home, with the player in front of it. */
+    canRepair() {
+        const { me, place: { home } } = this; if (!home || me.state !== 'up' || this.driving || home.room(me.pos) !== 'Garage') return null
+        return this.cars.find((v) => { if (v.harm < 0.05 || v.fire > 0 || v.driver || v.role || v instanceof Aircraft || Math.abs(v.speed) > 0.5 || v.up() < 0.8) return false; const p = v.body.translation(), x = me.pos.x - p.x, z = me.pos.z - p.z, s = Math.sin(v.yaw()), c = Math.cos(v.yaw()), on = x * s + z * c; return on > v.spec.half[2] - 0.5 && v.gap(me.pos) < 1.4 }) || null
+    }
+    private startRepair() { const v = this.canRepair()!, { me } = this, p = this.front(v); this.bench = v; me.vel.set(0, 0, 0); me.yaw = Math.atan2(p.x - me.pos.x, p.z - me.pos.z); this.chore = repair(v.spec.name, v.harm) }
+    /** One of the cars at home has had a knock, for the player to repair. */
+    dentOne() { const v = this.fleet.find((v) => v.kind === 'suv' && this.cars.includes(v)); if (!v) return; v.strike(V().set(Math.sin(v.yaw()), 0, Math.cos(v.yaw())), 9); v.harm = 0.4; v.hit = null }
+    /** A step of work, at the computer or on a car. */
+    private atWork(input: Input) {
+        const c = this.chore!, { me } = this, v = this.bench, stop = (why: string) => { this.chore = this.bench = null; me.doing = this.sat ? 'sit' : ''; this.notice = why }
+        if (c.kind === 'repair' ? me.state !== 'up' || !v || !this.cars.includes(v) || v.gap(me.pos) > 2 : !this.sat) { stop(''); return }
+        c.away = input.x || input.z ? c.away + STEP : 0; if (c.away > 0.5) { stop(c.kind === 'desk' ? 'You left the work. Nothing is paid' : 'You left the car as it was'); this.getUp(); return }
+        if (c.kind === 'repair') { me.walk(V()); me.doing = 'fix' } else me.doing = 'type'
+        if (!c.pass(STEP)) return
+        if (c.kind === 'repair') { v!.mend(); stop(`${c.perfect ? 'As good as new!' : 'It runs again.'} You repaired the ${v!.spec.name} yourself`); this.noise('bell', me.centre()); this.changed = true; return }
+        const d = DESK.find((o) => o.name === c.dish.name)!; if (this.forFun) stop('Nicely done'); else { stop(`₹${d.pay} earned. It took ${d.hours} hour${d.hours > 1 ? 's' : ''}`); this.desk = { day: this.day, done: this.shifts + 1 }; this.paid(d.pay, `Computer: ${d.name}`); this.skip += d.hours } this.noise('cash', me.centre()); this.list = 'desk'
+    }
+    /** What the televisions sound like, and a word of advice at the garage. */
+    private indoors() {
+        const { screens: s, me } = this, home = this.place.home; if (!s || !home) return
+        if ((this.telly -= STEP) < 0) { this.telly = 0.42; const p = me.centre(), i = s.near(p.clone().setY(p.y - 0.9), 6), on = i < 0 ? 0 : s.on[i]; if (on) { const beat = Math.round(this.time / 0.42), at = s.at(i); if (on === 4) this.noise('tune', at, 1, [1, 1.125, 1.25, 1.5, 1.667, 1.5, 1.25, 1.125][beat % 8]); else if (on === 3 && beat % 3 === 0) this.noise('tune', at, 0.7, 1.5 + (beat * 7 % 5) * 0.25); else if (on === 2 && beat % 3 === 0) this.noise('crowd', at, beat % 9 ? 0.6 : 1.3); else if (on === 1 && beat % 2) this.noise('voice', at, 0.6, 1.2) } }
+        if (this.driving && this.car.harm > 0.05 && !this.flying && home.room(this.car.body.translation() as THREE.Vector3) === 'Garage') { if (!this.told) { this.told = true; this.notice = 'Park, get out and stand in front of it to repair it yourself' } } else this.told = false
+    }
 
     /** The stove, when the player stands at it. */
     canCook() { const { me } = this, s = this.place.home?.stove; return !!s && me.state === 'up' && !this.driving && Math.hypot(s.stand.x - me.pos.x, s.stand.z - me.pos.z) < 1.1 && Math.abs(s.stand.y - me.pos.y) < 0.6 }
@@ -421,12 +490,18 @@ export class Game {
     /** The lines of the open list. */
     offers(): { name: string; about: string; ok: boolean }[] {
         if (this.list === 'cart') return (Object.keys(GOODS) as Good[]).map((k) => { const g = GOODS[k], n = this.food[k]; return { name: `${g.name} ₹${g.price}`, about: n >= MOST ? 'The fridge is full' : this.money < g.price ? 'Not enough money' : `${n} at home`, ok: n < MOST && this.money >= g.price } })
+        if (this.list === 'wardrobe') return outfits(this.who).map((o) => ({ name: o.name, about: o.key === this.wear ? 'You wear this' : '', ok: true }))
+        if (this.list === 'tv') return [...CHANNELS, 'Off'].map((name, i) => ({ name, about: this.screens!.on[this.set] === (i + 1) % 5 ? 'On now' : '', ok: true }))
+        if (this.list === 'desk') { const tired = !this.forFun && this.shifts >= SHIFTS; return DESK.map((d) => ({ name: d.name, about: tired ? 'Enough for today' : this.forFun ? 'Just for fun' : `₹${d.pay} · ${d.hours} h`, ok: !tired })) }
         return DISHES.map((d) => { const n = this.food[d.needs], ok = this.forFun || n > 0; return { name: d.name, about: ok ? `Uses ${GOODS[d.needs].name.toLowerCase()}${this.forFun ? '' : ` (${n} at home)`}` : `No ${GOODS[d.needs].name.toLowerCase()}: buy some at a street cart`, ok } })
     }
     /** A line of the list was picked. */
     pick(i: number) {
         const o = this.list && this.offers()[i]; if (!o || !o.ok) return
         if (this.list === 'cart') { const k = (Object.keys(GOODS) as Good[])[i]; this.food[k]++; this.paid(-GOODS[k].price, `${GOODS[k].name} from a cart`); this.noise('cash', this.me.centre(), 0.7); return }
+        if (this.list === 'wardrobe') { this.dress(outfits(this.who)[i].key); this.noise('cloth', this.me.centre()); return }
+        if (this.list === 'tv') { this.screens!.on[this.set] = (i + 1) % 5; this.noise('click', this.me.centre()); return }
+        if (this.list === 'desk') { const d = DESK[i]; this.list = null; this.chore = new Chore('desk', d.name, d.steps); this.me.doing = 'type'; return }
         const s = this.place.home!.stove; this.list = null; this.cook = new Cooking(DISHES[i]); this.me.vel.set(0, 0, 0); this.me.place(new THREE.Vector3(s.stand.x, this.me.pos.y, s.stand.z)); this.me.yaw = s.yaw
     }
     /** A step in the kitchen. Who walks away, or is taken away, leaves the food as it was. */
@@ -443,12 +518,15 @@ export class Game {
 
     private use() {
         const me = this.me; if (this.sleeper) return
-        if (this.cook) { const n = this.cook.act(); if (n) this.noise(n, me.centre()); return } if (this.list) { this.list = null; return }
+        const busy = this.chore || this.cook; if (busy) { const n = busy.act(); if (n) { this.noise(n, me.centre()); if (n === 'hammer' && this.bench) this.burst('crash', this.front(this.bench).setY(me.pos.y + 0.75), V().set(Math.sin(me.yaw), 0.5, Math.cos(me.yaw)).negate(), 3, this.bench.paintColour) } return }
+        if (this.list) { const was = this.list; this.list = null; if (was === 'desk') this.getUp(); return } if (this.sat) return this.getUp()
         if (this.train) { const t = this.train; if (Math.abs(t.speed) > 0.3) { this.notice = 'Stop the train first'; return } const at = t.door(); if (!at) { this.notice = 'You can get out only at a platform'; return } this.alight(me.freeSpot(at.setY(at.y + 0.1)), t.tip().yaw); this.noise('door', at); return }
         if (this.jobs?.canTalk()) return this.jobs.begin()
         if (!this.driving) {
+            const o = this.offer(); if (o) return o.run()
             const bed = this.canSleep(); if (bed) return this.sleep(bed)
             if (this.canCook()) { this.list = 'stove'; return } if (this.canBuy()) { this.list = 'cart'; return }
+            if (this.canRepair()) return this.startRepair()
             const v = this.canRide(); if (!v) { const t = this.canBoard(); if (t) this.board(t); return }
             this.car = v; if (v.up() < 0.6) { v.setUpright(); return }
             if (v.driver) this.pullOut(v)
@@ -571,7 +649,7 @@ export class Game {
     draw(a: number, dt: number) {
         this.place.rail?.draw(this.me.centre()); this.place.express?.draw()
         if (this.heads !== this.perks.has('HEAD') || this.heads) { this.heads = this.perks.has('HEAD'); for (const p of [this.me, ...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) p.joint.head.scale.setScalar(this.heads ? 2.4 : 1) }
-        for (const o of this.cars) o.draw(a); this.me.astride = this.car.kind === 'bike'; this.me.draw(a, dt); if (this.sleeper) this.settle(this.sleeper.t + a * STEP); this.place.home?.stove.show(this.cook, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
+        for (const o of this.cars) o.draw(a); this.me.astride = this.driving && this.car.kind === 'bike'; this.me.draw(a, dt); { const here = this.me.centre(), s = this.screens, c = this.chore; this.family?.draw(a, dt, here); if (s) { s.desk = this.sat && this.sat.pc >= 0 && c ? { at: this.sat.pc, k: (c.at + (c.step?.times ? c.taps / c.step.times : 0)) / c.dish.steps.length, name: c.dish.name } : null; s.frame(dt, here) } } if (this.sleeper) this.settle(this.sleeper.t + a * STEP); this.place.home?.stove.show(this.cook, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
         if (this.driving) { this.me.root.scale.setScalar(this.car.spec.size); this.me.root.position.copy(this.car.parts.root.position).add(new THREE.Vector3(...this.car.spec.seat).applyQuaternion(this.car.parts.root.quaternion)); this.me.root.quaternion.copy(this.car.parts.root.quaternion) }
         for (const p of this.props) p.track.read(a, p.mesh.position, p.mesh.quaternion)
         for (const p of this.place.fallen || []) if (p.mesh.visible) p.track.read(a, p.mesh.position, p.mesh.quaternion)

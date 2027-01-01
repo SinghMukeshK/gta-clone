@@ -1,6 +1,6 @@
 import type { Kind } from './vehicle.ts'
 
-export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell' | 'alarm' | 'sizzle' | 'flame' | 'clink'
+export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell' | 'alarm' | 'sizzle' | 'flame' | 'clink' | 'splash' | 'paddle' | 'type' | 'hammer' | 'ratchet' | 'engine' | 'cloth' | 'click' | 'tune' | 'crowd' | 'voice'
 type Hum = { osc: OscillatorNode; sub: OscillatorNode; gain: GainNode; filter: BiquadFilterNode; pan: StereoPannerNode }
 const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], suv: [36, 3.6], sport: [50, 4.2], cop: [44, 4], ambulance: [36, 3.4], truck: [24, 2.6], bike: [72, 5.5], heli: [62, 0.5], plane: [74, 1.7] } // pitch at rest, and what each m/s adds
 
@@ -56,6 +56,17 @@ export class Sound {
         else if (what === 'clink') this.tone('triangle', 2500, 2350, 0.09, 0.07 * v, t, 0, side)
         else if (what === 'alarm') for (let i = 0; i < 4; i++) this.tone('square', 1180, 1180, 0.07, 0.05 * v, t + i * 0.11, 3200, side)
         else if (what === 'moo') { this.tone('sawtooth', 128, 176, 0.45, 0.22 * v, t, 620, side); this.tone('sawtooth', 176, 108, 0.95, 0.26 * v, t + 0.4, 520, side) }
+        else if (what === 'splash') { this.burst(900, 0.5, 0.5 * v, side); this.burst(2600, 0.25, 0.25 * v, side) }
+        else if (what === 'paddle') this.burst(1100, 0.16, 0.14 * v, side)
+        else if (what === 'type') for (let i = 0; i < 4; i++) { this.burst(3000 + Math.random() * 900, 0.03, 0.1 * v, side, 'bandpass', i * 0.075); this.burst(600, 0.03, 0.07 * v, side, 'lowpass', i * 0.075) }
+        else if (what === 'hammer') { for (const f of [1420, 2310, 3170]) this.tone('triangle', f, f * 0.97, 0.22, 0.09 * v, t, 0, side); this.burst(900, 0.05, 0.4 * v, side) }
+        else if (what === 'ratchet') for (let i = 0; i < 6; i++) this.burst(2600, 0.02, 0.16 * v, side, 'bandpass', i * 0.05)
+        else if (what === 'engine') { for (let i = 0; i < 3; i++) this.tone('sawtooth', 70, 95, 0.13, 0.12 * v, t + i * 0.17, 500, side); this.tone('sawtooth', 50, 120, 0.9, 0.2 * v, t + 0.55, 420, side) }
+        else if (what === 'cloth') { this.burst(2200, 0.22, 0.12 * v, side, 'bandpass'); this.burst(1500, 0.2, 0.1 * v, side, 'bandpass', 0.18) }
+        else if (what === 'click') this.tone('square', 1500, 1300, 0.03, 0.04 * v, t, 3000, side)
+        else if (what === 'tune') { const f = 392 * high; this.tone('triangle', f, f, 0.32, 0.05 * v, t, 1800, side); this.tone('sine', f / 2, f / 2, 0.4, 0.05 * v, t, 0, side) }
+        else if (what === 'crowd') this.burst(900, 1.1, 0.07 * v, side, 'bandpass')
+        else if (what === 'voice') for (let i = 0; i < 3; i++) { const f = (150 + Math.random() * 60) * high; this.tone('sawtooth', f, f * 0.9, 0.11, 0.03 * v, t + i * 0.14, 900, side) }
         else if (what === 'step') this.burst(700, 0.05, 0.05 * v, side)
         else if (what === 'jump') this.burst(500, 0.07, 0.12 * v, side)
         else if (what === 'whistle') for (const [a, l] of [[0, 0.14], [0.2, 0.5]]) { this.tone('sine', 2300, 2380, l, 0.12 * v, t + a, 0, side); this.tone('sine', 2420, 2330, l, 0.1 * v, t + a, 0, side) }
@@ -67,5 +78,5 @@ export class Sound {
     }
     private end(g: GainNode, side: number) { const p = this.ctx!.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, side)); g.connect(p).connect(this.out) }
     private tone(type: OscillatorType, from: number, to: number, long: number, v: number, at: number, cut = 0, side = 0) { const c = this.ctx!, o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.setValueAtTime(from, at); o.frequency.exponentialRampToValueAtTime(to, at + long); g.gain.setValueAtTime(0.0001, at); g.gain.linearRampToValueAtTime(v, at + 0.012); g.gain.setValueAtTime(v, at + long * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, at + long); if (cut) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cut; o.connect(f).connect(g) } else o.connect(g); this.end(g, side); o.start(at); o.stop(at + long + 0.05) }
-    private burst(f: number, long: number, v: number, side: number, type: BiquadFilterType = 'lowpass') { const c = this.ctx!, t = c.currentTime, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; b.type = type; b.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + long); s.connect(b).connect(g); this.end(g, side); s.start(t, Math.random()); s.stop(t + long + 0.05) }
+    private burst(f: number, long: number, v: number, side: number, type: BiquadFilterType = 'lowpass', later = 0) { const c = this.ctx!, t = c.currentTime + later, s = c.createBufferSource(), b = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noise; b.type = type; b.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + long); s.connect(b).connect(g); this.end(g, side); s.start(t, Math.random()); s.stop(t + long + 0.05) }
 }
