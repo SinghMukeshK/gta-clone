@@ -1,4 +1,5 @@
 import type { Game } from './game.ts'
+import type { Order } from './vehicle.ts'
 
 /** Codes for the phone. The letters are on the keys, as on an old mobile: CASH is 2274. */
 export type Cheat = { word: string; title: string; /** stays on until dialled again */ lasts?: true; run(game: Game): string | { say: string; hour: number } }
@@ -8,7 +9,7 @@ export const digits = (word: string) => [...word].map((c) => KEYS.findIndex((k) 
 
 /** Switches one that lasts on or off. */
 const flip = (word: string, on: string, off: string) => (g: Game) => { if (g.perks.delete(word)) return off; g.perks.add(word); return on }
-const send = (kind: 'heli' | 'auto' | 'taxi' | 'bus' | 'suv', name: string) => (g: Game) => g.deliver(kind) ? `${name} is waiting at the kerb near you` : `No room for ${name.toLowerCase()} here: try from another street`
+const send = (kind: Order, name: string) => (g: Game) => g.deliver(kind) ? `${name} is waiting at the kerb near you` : `No room for ${name.toLowerCase()} here: try from another street`
 
 export const CHEATS: Cheat[] = [
     { word: 'CASH', title: '₹10,000', run: (g) => { g.money += 10000; g.changed = true; g.noise('cash', g.me.centre()); return '₹10,000 in your pocket' } },
@@ -26,6 +27,11 @@ export const CHEATS: Cheat[] = [
     { word: 'AUTO', title: 'Auto', run: send('auto', 'An auto') },
     { word: 'BUS', title: 'Bus', run: send('bus', 'A bus') },
     { word: 'SUV', title: 'Green off-roader', run: send('suv', 'The off-roader') },
+    { word: 'RACE', title: 'Sports car', run: send('sport', 'The sports car') },
+    { word: 'CHASE', title: 'Police car', run: send('cop', 'The police car') },
+    { word: 'HELP', title: 'Ambulance', run: send('ambulance', 'The ambulance') },
+    { word: 'TRUCK', title: 'Truck', run: send('truck', 'The truck') },
+    { word: 'BIKE', title: 'Bike', run: send('bike', 'The bike') },
     { word: 'BOOM', title: 'Blow up vehicles nearby', run: (g) => g.boom() ? 'Stand back!' : 'No vehicle near enough' },
     { word: 'HEAD', title: 'Big heads', lasts: true, run: flip('HEAD', 'Everybody has a big head', 'Heads are back to size') },
     { word: 'COWS', title: 'The cows come to you', run: (g) => { g.herd(); return 'Moo' } },

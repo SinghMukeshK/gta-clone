@@ -13,9 +13,12 @@ import { vehicleLights } from './vehicle.ts'
 import { Touch } from './touch.ts'
 import { Phone } from './phone.ts'
 import { CHEATS } from './cheats.ts'
+import { Home } from './home.ts'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const play = $<HTMLButtonElement>('play')
+const play = $<HTMLButtonElement>('play'), label = play.querySelector('b')!
+
+const MORNING = 11 // when the game begins
 
 async function main() {
     const block = location.search === '?block' // the small test block of phase 1
@@ -37,10 +40,14 @@ async function main() {
     const kept = store.get('graphics'); choose(gfx.some((b) => b.dataset.q === kept) ? kept! : 'auto')
 
     // What was earned and done is kept in this browser
-    const { jobs, police } = game, fresh = $<HTMLButtonElement>('fresh')
+    const { jobs, police } = game
     try { const s = JSON.parse(store.get('progress') || '{}'); if (jobs && Number.isFinite(s.money) && Number.isFinite(s.done)) { game.money = Math.max(0, Math.round(s.money)); jobs.done = clamp(Math.round(s.done), 0, MISSIONS.length) } } catch { /* unreadable: start afresh */ }
-    const offer = () => { fresh.hidden = !jobs || !game.money && !jobs.done; fresh.textContent = 'New game' }; offer()
-    fresh.onclick = () => { if (fresh.textContent === 'New game') { fresh.textContent = 'Lose all progress?'; return } game.money = jobs!.done = 0; jobs!.fail(''); jobs!.news = null; jobs!.failed = false; game.toStand(); store.set('progress', '{}'); offer() }
+    const saved = () => !jobs || !game.money && !jobs.done ? '' : '₹' + game.money.toLocaleString('en-IN')
+    const home = new Home({
+        play: () => void start(), leave: () => location.reload(),
+        fresh() { game.money = 0; if (jobs) { jobs.done = 0; jobs.fail(''); jobs.news = null; jobs.failed = false } game.perks.clear(); game.toStand(); yaw = game.place.look; hour = MORNING; store.set('progress', '{}') },
+        bring(kind) { const g = game.deliver(kind); game.draw(1, 0.001); return g ? null : game.driving && game.car.kind === kind ? 'You are already in it.' : 'No free kerb for it here. Try another one, or play and call it from another street.' },
+    })
     /** Shows where to go. */
     const pillar = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0), new THREE.MeshBasicMaterial({ color: 0x2fd47a, transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false, alphaMap: fade() })); pillar.visible = false; scene.add(pillar)
     function fade() { const c = document.createElement('canvas'); c.width = 4; c.height = 64; const g = c.getContext('2d')!, l = g.createLinearGradient(0, 0, 0, 64); l.addColorStop(0, '#000'); l.addColorStop(1, '#bbb'); g.fillStyle = l; g.fillRect(0, 0, 4, 64); return new THREE.CanvasTexture(c) }
@@ -50,10 +57,11 @@ async function main() {
     addEventListener('resize', () => { size(); if (playing && upright()) pause() }); size()
 
     // Keys and mouse
-    const keys = new Set<string>(), input = idle(); let playing = false, yaw = game.place.look, pitch = 0.22, looked = -9, now = 0, hour = 16, running = store.get('run') === 'on'
+    const keys = new Set<string>(), input = idle(); let playing = false, yaw = game.place.look, pitch = 0.22, looked = -9, now = 0, hour = MORNING, running = store.get('run') === 'on'
     const taps: Record<string, 'jump' | 'use' | 'flop' | 'horn'> = { Space: 'jump', KeyE: 'use', KeyR: 'flop', KeyH: 'horn' }
     addEventListener('keydown', (e) => {
         if (e.code === 'KeyM' && map && !e.repeat && (playing || !$('whole').hidden)) return showMap(!!$('whole').hidden)
+        if (e.code === 'Escape' && home.asking) return home.close()
         if (e.code === 'Escape' && phone.open) return ring(false)
         if (e.code === 'Escape' && (playing || !$('whole').hidden)) return pause()
         if (!playing || e.metaKey || e.ctrlKey) return
@@ -68,11 +76,14 @@ async function main() {
         keys.add(e.code); if (taps[e.code]) input[taps[e.code]] = true
         if (e.code === 'Backspace') { if (police?.stars) tell('Not while the police are after you'); else { jobs?.fail('You left it.'); if (jobs) jobs.failed = false; game.toStand() } }
         if (e.code === 'KeyF') game.pay()
-        if (e.code === 'KeyQ') { running = !running; store.set('run', running ? 'on' : 'off'); tell(running ? 'Run mode on: hold Shift to walk' : 'Run mode off: hold Shift to run') }
+        if (e.code === 'KeyQ') { always(!running); tell(running ? 'Run mode on: hold Shift to walk' : 'Run mode off: hold Shift to run') }
         if (e.code === 'Enter') jobs?.retry()
         if (e.code === 'KeyT') hour = (hour + 3) % 24
-        if (e.code === 'KeyN') tell(sound.toggle() ? 'Sound on' : 'Sound off')
+        if (e.code === 'KeyN') tell(loud() ? 'Sound on' : 'Sound off')
     }
+    const mark = (id: string, on: boolean) => { $(id).setAttribute('aria-pressed', String(on)); $(id).textContent = on ? 'On' : 'Off' }
+    const always = (on: boolean) => { running = on; store.set('run', on ? 'on' : 'off'); mark('runSet', on) }, loud = () => { const on = sound.toggle(); store.set('sound', on ? 'on' : 'off'); mark('soundSet', on); return on }
+    if (store.get('sound') === 'off') sound.toggle(); mark('soundSet', sound.on); mark('runSet', running); $('soundSet').onclick = loud; $('runSet').onclick = () => always(!running)
     addEventListener('keyup', (e) => keys.delete(e.code)); addEventListener('blur', () => { if (playing) pause() })
     const canvas = renderer.domElement, look = (x: number, y: number) => { yaw -= x * 0.0024; pitch = clamp(pitch + y * 0.002, -0.35, 1.2); looked = now }
     addEventListener('mousemove', (e) => { if (playing && (document.pointerLockElement === canvas || e.buttons & 2)) look(clamp(e.movementX, -200, 200), clamp(e.movementY, -200, 200)) })
@@ -93,17 +104,19 @@ async function main() {
     document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !phone.open && (playing || !$('whole').hidden)) pause() })
 
     /** The game stands still while the whole map is open. */
-    function showMap(on: boolean) { if (on) ring(false); touch.letGo(); $('whole').hidden = !on; $('hud').hidden = on; playing = !on; if (on) sound.quiet(); else sound.start(); keys.clear(); if (on) { const p = game.me.centre(); map!.whole(p.x, p.z, facing(), way, [...(jobs?.blips() || []), ...game.aircraft.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: '#7a3f8f', name: v.kind === 'heli' ? 'Helicopter' : 'Plane' }))]) } }
+    function showMap(on: boolean) { if (on) ring(false); touch.letGo(); $('whole').hidden = !on; $('hud').hidden = on; playing = !on; if (on) sound.quiet(); else sound.start(); keys.clear(); if (on) { const p = game.me.centre(); map!.whole(p.x, p.z, facing(), way, [...(jobs?.blips() || []), ...game.aircraft.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: '#7a3f8f', name: v.kind === 'heli' ? 'Helicopter' : 'Plane' }))], place!.rail!.places()) } }
     const facing = () => game.driving ? game.car.yaw() : game.me.yaw
-    function pause() { if (phone.open) { phone.show(false); document.body.classList.remove('calling') } touch.letGo(); $('whole').hidden = true; playing = false; sound.quiet(); keys.clear(); Object.assign(input, idle()); if (document.pointerLockElement) document.exitPointerLock(); $('title').textContent = 'Paused'; $('msg').textContent = 'The city is waiting for you.'; play.textContent = 'Carry on'; $('menu').hidden = false; $('hud').hidden = true; offer(); play.focus() }
-    play.onclick = async () => {
+    function pause() { if (phone.open) { phone.show(false); document.body.classList.remove('calling') } touch.letGo(); $('whole').hidden = true; playing = false; sound.quiet(); keys.clear(); Object.assign(input, idle()); if (document.pointerLockElement) document.exitPointerLock(); $('menu').hidden = false; $('hud').hidden = true; spot(); home.show(saved()) }
+    /** The name of the street, in the corner of the home page. */
+    function spot() { const n = place?.street(game.me.centre()); $('here').hidden = !n; if (n) $('here').querySelector('span')!.textContent = `${n}, Mumbai` }
+    async function start() {
         sound.start()
         if (touch.on) { // the whole screen, sideways, where the phone allows it
             try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await (screen.orientation as ScreenOrientation & { lock(o: string): Promise<void> }).lock('landscape') } catch { /* an iPhone does not */ }
             for (let i = 0; i < 10 && upright(); i++) await new Promise((r) => setTimeout(r, 50))
-            if (upright()) { sound.quiet(); $('msg').textContent = 'Turn your phone sideways, then press play.'; return }
+            if (upright()) { sound.quiet(); home.say('Turn your phone sideways, then press play.'); return }
         }
-        playing = true; $('menu').hidden = true; $('hud').hidden = false; play.blur(); await grab()
+        playing = true; home.first = false; $('menu').hidden = true; $('hud').hidden = false; (document.activeElement as HTMLElement | null)?.blur(); await grab()
     }
 
     // Camera: behind the player, never inside a wall
@@ -123,14 +136,21 @@ async function main() {
         camera.position.x += Math.sin(now * 71) * s; camera.position.y = Math.max(0.25, camera.position.y + Math.sin(now * 93) * s); camera.lookAt(aim)
         const quick = driving ? Math.min(1.1, Math.abs(car.speed) / 20) : Math.max(0, Math.hypot(me.vel.x, me.vel.z) - 3.5) / 9
         fov = damp(fov, 62 + quick * 16, 5, dt); camera.fov = fov; camera.updateProjectionMatrix()
-        const dark = darkness(hour); sky.set(hour, aim, camera.position); place?.night(dark); vehicleLights(dark)
+        const dark = darkness(hour); sky.set(hour, aim, camera.position); place?.night(dark, hour); vehicleLights(dark)
         beams.intensity = driving ? dark * 90 : 0; if (driving) { beams.position.copy(car.point(0, 0.4, car.spec.half[2])); beams.target.position.copy(car.point(0, -0.6, car.spec.half[2] + 14)) }
+    }
+
+    /** The view of the home page: behind the player, along the sea. */
+    function pose() {
+        const at = game.place.start, a = game.place.look + 0.2, s = Math.sin(a), c = Math.cos(a), tall = innerHeight > innerWidth ? 7 : 4.6
+        camera.position.set(at.x - s * tall, at.y + 2.3, at.z - c * tall); camera.fov = 50; camera.updateProjectionMatrix(); camera.lookAt(at.x + s * 8, at.y + 2.3 - (tall + 8) * 0.14, at.z + c * 8); game.me.root.visible = true
+        const dark = darkness(hour); sky.set(hour, at, camera.position); place?.night(dark, hour); vehicleLights(dark)
     }
 
     const hint = $('hint'), speed = $('speed'), number = speed.querySelector('span')!; let begun = 0, named = 0, zoom = 0.95, note = '', noteEnds = 0, order = '' // order: the key that the hint asks for
     const tell = (text: string) => { note = text; noteEnds = now + 1.8 }
     function hud() {
-        const near = game.driving ? null : game.canRide(), fine = police?.price() || 0, air = game.flying, say = now < noteEnds ? note : air ? (air.turned ? 'The city ends here' : now - begun < 9 ? air.kind === 'heli' ? 'Space up, Shift down, W and S forwards and back, A and D to turn. Land to get out.' : 'Hold W for speed, then Space to climb. Shift down, S slower, A and D to turn. Land to get out.' : '') : fine ? (game.money >= fine ? `F: settle it with the officer for ₹${fine}` : '') : jobs?.failed && !jobs.now ? 'Enter: try the job again' : jobs?.canTalk() ? 'E: talk to Shanti Kaki' : game.driving ? (now - begun < 5 ? 'W and S to drive, A and D to steer, Space to drift, H for the horn, E to get out' : '')
+        const near = game.driving ? null : game.canRide(), fine = police?.price() || 0, air = game.flying, say = now < noteEnds ? note : air ? (air.turned ? 'The city ends here' : now - begun < 9 ? air.kind === 'heli' ? 'Space up, Shift down, W and S forwards and back, A and D to turn. Land to get out.' : 'Hold W for speed, then Space to climb. Shift down, S slower, A and D to turn. Land to get out.' : '') : fine ? (game.money >= fine ? `F: settle it with the officer for ₹${fine}` : '') : jobs?.failed && !jobs.now ? 'Enter: try the job again' : jobs?.canTalk() ? 'E: talk to Shanti Kaki' : game.driving ? (now - begun < 5 ? `W and S to drive, A and D to steer, Space to drift, H for the ${game.car.parts.flash ? 'siren' : 'horn'}, E to get out` : '')
             : near ? (near.up() < 0.6 ? `E: put the ${near.spec.name} back on its wheels` : `E: take the ${near.spec.name}`) : ''
         if (!game.driving) begun = now
         if (game.notice) { tell(game.notice); game.notice = '' }
@@ -139,7 +159,7 @@ async function main() {
         if (hint.textContent !== text) { hint.textContent = text; hint.hidden = !text } hint.classList.toggle('tap', thumb && !!order)
         if (thumb) touch.show(air ? 'fly' : game.driving ? 'drive' : 'foot', game.driving ? 'Get out' : near ? near.up() < 0.6 ? 'Set up' : 'Get in' : jobs?.canTalk() ? 'Talk' : '')
         if (map) {
-            const p = game.me.centre(); zoom = damp(zoom, game.driving ? 0.62 : 0.95, 0.05, 1); map.draw(p.x, p.z, yaw, facing(), game.cars.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: { taxi: '#f0b90b', auto: '#f2b705', car: '#ffffff', bus: '#c8321f', jeep: '#2a5cff', suv: '#8fa27a', heli: '#7a3f8f', plane: '#7a3f8f' }[v.kind], here: !v.driver })), zoom, way, jobs?.blips(), police?.stars ? police.officers.map((w) => w.who.pos) : [])
+            const p = game.me.centre(); zoom = damp(zoom, game.driving ? 0.62 : 0.95, 0.05, 1); map.draw(p.x, p.z, yaw, facing(), game.cars.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: { taxi: '#f0b90b', auto: '#f2b705', car: '#ffffff', bus: '#c8321f', jeep: '#2a5cff', suv: '#8fa27a', sport: '#3f7bff', cop: '#ffffff', ambulance: '#ffffff', truck: '#2f7be0', bike: '#ff4a3d', heli: '#7a3f8f', plane: '#7a3f8f' }[v.kind], here: !v.driver })), zoom, way, jobs?.blips(), police?.stars ? police.officers.map((w) => w.who.pos) : [], place!.rail!.places())
             if (now > named) { named = now + 0.5; const n = place!.street(p); if ($('where').textContent !== n) $('where').textContent = n; $('time').textContent = clock(hour) }
         }
         if (jobs) work()
@@ -169,7 +189,7 @@ async function main() {
         game.me.centre(ear); const far = (p: { x: number; z: number }) => Math.hypot(p.x - ear.x, p.z - ear.z)
         for (const n of game.noises) { const d = far(n.at); sound.play(n.what, n.loud / (1 + d * d / 90), right(n.at), n.high) } game.noises.length = 0
         const cars = game.cars.filter((v) => v.driver || game.driving && v === game.car).map((v) => { const p = v.body.translation(), own = game.driving && v === game.car; return { kind: v.kind, speed: v.speed, gas: v.gas, far: own ? 0 : far(p), side: right(p), own } }).sort((a, b) => a.far - b.far).slice(0, 5)
-        sound.frame(dt, cars, place ? place.shoreFar(ear) : 999, darkness(hour), Math.min(999, ...game.cars.filter((v) => v.siren).map((v) => far(v.body.translation()))))
+        sound.frame(dt, cars, place ? place.shoreFar(ear) : 999, darkness(hour), Math.min(999, ...game.cars.filter((v) => v.siren).map((v) => far(v.body.translation()))), place?.rail?.near ? { far: place.rail.near.far, speed: place.rail.near.speed, side: right(place.rail.near) } : undefined)
     }
 
     const held = (...c: string[]) => c.some((k) => keys.has(k)) ? 1 : 0
@@ -184,12 +204,15 @@ async function main() {
             while (acc >= STEP) { game.step(input); acc -= STEP; input.jump = input.punch = input.use = input.flop = input.horn = false }
             hour = (hour + dt / 40) % 24 // a day takes sixteen minutes
             game.draw(acc / STEP, dt); follow(dt); for (const b of game.bursts) effects.burst(b); game.bursts.length = 0; effects.amount = { light: 0.45, medium: 0.75, high: 1 }[quality.level]; effects.frame(dt, game.cars, aim, renderer.domElement.height / 2 / Math.tan(camera.fov * Math.PI / 360), darkness(hour)); hud(); hear(dt)
+        } else if (home.first && !$('menu').hidden) { // people and traffic are about, but nobody plays yet
+            acc += dt; const still = { ...idle(), yaw: game.place.look }; while (acc >= STEP) { game.step(still); acc -= STEP } game.noises.length = game.bursts.length = 0; game.draw(acc / STEP, dt); pose()
         } else { yaw += dt * 0.05; follow(dt) }
-        if (playing) quality.frame(Math.min(200, took)); place?.sight(aim, quality.far)
+        if (!$('menu').hidden) home.frame(took)
+        if (playing || home.first) quality.frame(Math.min(200, took)); place?.sight(aim, quality.far)
         renderer.render(scene, camera)
     })
     game.draw(1, 1)
     if (import.meta.env.DEV) Object.assign(window, { touch, game, renderer, quality, turn: (y: number, p = 0.22) => { yaw = y; pitch = p; looked = now }, at: (h: number) => { hour = h } })
-    play.disabled = false; play.textContent = 'Play'; play.focus()
+    play.disabled = false; label.textContent = 'Play game'; spot(); home.show(saved()); setTimeout(() => home.photos(), 300)
 }
-main().catch((e) => { console.error(e); play.textContent = 'Could not start'; $('msg').textContent = 'This browser could not start the game. Try an up-to-date Chrome or Safari.' })
+main().catch((e) => { console.error(e); label.textContent = 'Could not start'; $('msg').textContent = 'This browser could not start the game. Try an up-to-date Chrome or Safari.' })

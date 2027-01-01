@@ -120,7 +120,7 @@ export class Jobs {
             this.fare = k; this.dress('fernandes'); this.guest.back(k.kerb); this.guest.yaw = k.yaw - Math.PI / 2; return
         }
         if (!stopped || !near(this.fare, 7.5)) return
-        const from = this.fare.road, to = [...this.stops.values()].filter((k) => { const d = k.road.distanceTo(from); return d > 220 }), k = to[Math.floor(Math.random() * to.length)], pay = Math.round((25 + ways.length(from, k.road) * 0.12) / 5) * 5, look = 'fernandes' as const
+        const from = this.fare.road, to = [...this.stops.values()].filter((k) => { const d = k.road.distanceTo(from); return d > 220 && d < 1500 }), k = to[Math.floor(Math.random() * to.length)], pay = Math.round((25 + ways.length(from, k.road) * 0.12) / 5) * 5, look = 'fernandes' as const
         this.begin({ title: 'Taxi fare', talk: [['Passenger', `${k.name}, please.`]], pay, kind: 'taxi', steps: [{ do: 'go', to: k.name, goal: `Take the passenger to ${k.name}` }], end: ['Passenger', 'Keep the change. There is none.'] }, 1)
         this.inside = { v: game.car, body: this.seat(game.car, LOOK[look], true) }; game.noise('door', here)
     }

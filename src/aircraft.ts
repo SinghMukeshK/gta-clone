@@ -2,7 +2,8 @@ import * as THREE from 'three'
 import { RAPIER, GROUP, STEP, clamp, damp } from './physics.ts'
 import { Vehicle } from './vehicle.ts'
 
-export type Bounds = { x0: number; x1: number; z0: number; z1: number; /** where the sea begins, going west */ west(z: number): number }
+type Part = { x0: number; x1: number; z0: number; z1: number }
+export type Bounds = { /** the city is made of these */ parts: Part[]; /** where the sea begins, going west */ west(z: number): number }
 const TOP = 170 // nobody gets higher than this
 const UP = new THREE.Vector3(0, 1, 0)
 
@@ -24,7 +25,7 @@ export class Aircraft extends Vehicle {
         this.height = p.y - ride - floor; this.landed = !!hit && this.height < 0.3; const ground = this.height < 0.3
         let x: number, z: number, up: number, rate: number, nose: number, bank: number
         // the edge of the city: turned back gently
-        const a = this.area, out = p.x < a.x0 || p.x > a.x1 || p.z < a.z0 || p.z > a.z1; this.turned = out
+        const off = (a: Part) => Math.hypot(Math.max(a.x0 - p.x, 0, p.x - a.x1), Math.max(a.z0 - p.z, 0, p.z - a.z1)), a = this.area.parts.reduce((a, b) => off(b) < off(a) ? b : a), out = off(a) > 0; this.turned = out
         if (heli) {
             this.rev = Math.min(1, this.rev + STEP / 1.4); const free = this.rev > 0.75 ? 1 : 0; if (ground && lift <= 0) gas = 0
             const s = gas * (gas > 0 ? 27 : 11) * free, k = 1 - Math.exp(-(gas ? 1.1 : 1.7) * STEP); x = v.x + (fx * s - v.x) * k; z = v.z + (fz * s - v.z) * k; up = lift * (lift > 0 ? 10 : 8) * free; rate = ground ? 0 : turn * 1.5

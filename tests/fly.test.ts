@@ -35,7 +35,7 @@ test('flying into buildings: the pilot stays in, and nobody is sent back to the 
 
 test('the edge of the city and the sea: turned back, never lost', () => {
     for (const kind of ['heli', 'plane']) for (const yaw of [0, 1.57, 3.14, -1.57]) { const { g, v } = board(kind), a = g.place.area!; v.park(new THREE.Vector3(0, 100, 0), yaw); v.power = 1; v.body.setLinvel({ x: Math.sin(yaw) * 40, y: 0, z: Math.cos(yaw) * 40 }, true)
-        let far = 0, low = 99, high = 0; run(g, 40, { z: 1, lift: 0.3 }, () => { const p = g.me.pos; far = Math.max(far, a.x0 - p.x, p.x - a.x1, a.z0 - p.z, p.z - a.z1); low = Math.min(low, p.y); high = Math.max(high, p.y) }); assert.ok(far < 90, `${kind} ${yaw}: ${far} m outside`); assert.ok(high < 180); assert.ok(low > 40) }
+        let far = 0, low = 99, high = 0; run(g, 40, { z: 1, lift: 0.3 }, () => { const p = g.me.pos; far = Math.max(far, Math.min(...a.parts.map((b) => Math.max(b.x0 - p.x, p.x - b.x1, b.z0 - p.z, p.z - b.z1)))); low = Math.min(low, p.y); high = Math.max(high, p.y) }); assert.ok(far < 90, `${kind} ${yaw}: ${far} m outside`); assert.ok(high < 180); assert.ok(low > 40) }
     const { g, v } = board('heli'); v.park(new THREE.Vector3(-700, 20, -100), 0); run(g, 15, { lift: -1 }); assert.ok(g.me.pos.y > -0.5, 'stays above the waves'); assert.ok(!v.landed); g.step({ ...idle(), use: true }); assert.ok(g.driving)
 })
 
@@ -46,7 +46,7 @@ test('in the air the police cannot catch anybody; an aircraft left far away come
 
 test('brakes: S and the handbrake stop every vehicle quickly, straight or in a bend, and none turns over', async () => {
     const { Vehicle } = await import('../src/vehicle.ts'), { GROUP } = await import('../src/physics.ts')
-    for (const kind of ['taxi', 'car', 'auto', 'bus', 'jeep', 'suv'] as const) for (const [gas, drift, turn, most] of [[-1, false, 0, 22], [0, true, 0, 34], [-1, false, 1, 24], [0, true, 1, 60], [1, true, 1, 999]] as const) {
+    for (const kind of ['taxi', 'car', 'auto', 'bus', 'jeep', 'suv', 'sport', 'cop', 'ambulance', 'truck', 'bike'] as const) for (const [gas, drift, turn, most] of [[-1, false, 0, 22], [0, true, 0, 34], [-1, false, 1, 24], [0, true, 1, 60], [1, true, 1, 999]] as const) {
         const w = new RAPIER.World({ x: 0, y: -14, z: 0 }); w.timestep = 1 / 60; w.createCollider(RAPIER.ColliderDesc.cuboid(500, 1, 500).setTranslation(0, -1, 0).setFriction(0.9).setCollisionGroups(GROUP.world))
         const v = new Vehicle(new THREE.Scene(), w, kind, new THREE.Vector3()), v0 = Math.min(24, v.spec.top); for (let i = 0; i < 60; i++) { v.drive(0, 0, false); w.step(); v.after() }
         v.body.setLinvel({ x: 0, y: 0, z: v0 }, true); let t = 0, went = 0, up = 1; for (; t < 5 && (t < 0.05 || v.velocity().length() > 0.7); t += 1 / 60) { v.drive(gas, turn, drift); w.step(); v.after(); went += v.velocity().length() / 60; up = Math.min(up, v.up()) }

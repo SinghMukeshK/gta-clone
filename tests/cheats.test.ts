@@ -38,7 +38,7 @@ test('at the wheel: TANK, FAST and MEND', () => {
 
 test('vehicles come to the kerb nearby, and one kind only ever once', () => {
     const g = start(); g.limit(6, 6); run(g, 0.5); const near = (v: { body: RAPIER.RigidBody }) => Math.hypot(v.body.translation().x - g.me.pos.x, v.body.translation().z - g.me.pos.z)
-    for (const w of ['TAXI', 'AUTO', 'BUS', 'SUV', 'HELI']) { assert.match(String(dial(g, w)), /waiting/, w); const n = g.cars.length; run(g, 2); assert.match(String(dial(g, w)), /waiting/, w); assert.equal(g.cars.length, n); const v = w === 'HELI' ? g.aircraft[0] : g.cars[g.cars.length - 1]; run(g, 1); assert.ok(near(v) < 90, `${w} ${near(v)}`); assert.ok(v.up() > 0.9, w); assert.ok(v.harm < 0.1, `${w} harmed ${v.harm}`) }
+    for (const w of ['TAXI', 'AUTO', 'BUS', 'SUV', 'RACE', 'CHASE', 'HELP', 'TRUCK', 'BIKE', 'HELI']) { assert.match(String(dial(g, w)), /waiting/, w); const n = g.cars.length; run(g, 2); assert.match(String(dial(g, w)), /waiting/, w); assert.equal(g.cars.length, n); const v = w === 'HELI' ? g.aircraft[0] : g.cars[g.cars.length - 1]; run(g, 1); assert.ok(near(v) < 90, `${w} ${near(v)}`); assert.ok(v.up() > 0.9, w); assert.ok(v.harm < 0.1, `${w} harmed ${v.harm}`) }
 })
 
 test('BOOM blows up what is near, nobody is lost, and the streets fill again', () => {
@@ -51,4 +51,9 @@ test('HEAD, COWS, NIGHT and DAY; those that last go off again', () => {
     const g = start(); run(g, 0.3); dial(g, 'HEAD'); g.draw(1, 1 / 60); assert.ok(g.me.joint.head.scale.x > 2 && g.walkers[0].who.joint.head.scale.x > 2); dial(g, 'HEAD'); g.draw(1, 1 / 60); assert.equal(g.me.joint.head.scale.x, 1); assert.equal(g.walkers[0].who.joint.head.scale.x, 1)
     dial(g, 'COWS'); for (const c of g.cows) assert.ok(c.pos().distanceTo(g.me.pos) < 9); run(g, 4); assert.equal(g.me.state, 'up'); assert.deepEqual((dial(g, 'NIGHT') as { hour: number }).hour, 21)
     for (const c of CHEATS.filter((c) => c.lasts)) { g.perks.clear(); c.run(g); assert.ok(g.perks.has(c.word)); c.run(g); assert.ok(!g.perks.has(c.word)) }
+})
+
+test('the siren: H switches it on in a police car, and it stops when the driver gets out', () => {
+    const g = start(); g.limit(0, 0); dial(g, 'CHASE'); ride(g, g.cars.find((v) => v.kind === 'cop')!); g.step({ ...idle(), horn: true }); assert.ok(g.car.siren); g.step({ ...idle(), horn: true }); assert.ok(!g.car.siren)
+    g.step({ ...idle(), horn: true }); run(g, 0.5); assert.ok(g.car.siren); g.step({ ...idle(), use: true }); run(g, 0.1); assert.ok(!g.driving); assert.ok(!g.car.siren)
 })
