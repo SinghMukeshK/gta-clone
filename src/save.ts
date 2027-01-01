@@ -1,11 +1,14 @@
 import { MODES, isMode, type Mode } from './modes.ts'
 import { SPEC, type Order } from './vehicle.ts'
 import { isWho, type Who } from './looks.ts'
+import { GOODS, MOST, firstFood, type Food, type Good } from './kitchen.ts'
 
 export const MORNING = 11 // when the first day begins
+export const ALARM = 6.5 // when one wakes up at home
+export const DAY = 24 * 60 // how long a day takes, in seconds
 /** What is kept in the browser. car: the one picked last for driving. */
-export type Save = { money: number; done: number; day: number; hour: number; mode: Mode; car: Order; who: Who; /** what came in and went out, newest first */ book: { what: string; sum: number }[] }
-export const blank = (): Save => ({ money: 0, done: 0, day: 1, hour: MORNING, mode: 'missions', car: 'taxi', who: 'dev', book: [] })
+export type Save = { money: number; done: number; day: number; hour: number; mode: Mode; car: Order; who: Who; /** slept well, and no taxi fare since */ rested: boolean; /** in the kitchen at home */ food: Food; /** hours that the last meal still keeps the player going */ fed: number; /** what came in and went out, newest first */ book: { what: string; sum: number }[] }
+export const blank = (): Save => ({ money: 0, done: 0, day: 1, hour: MORNING, mode: 'missions', car: 'taxi', who: 'dev', rested: false, food: firstFood(), fed: 0, book: [] })
 
 /** Reads what was kept; anything missing or broken becomes as new, the rest stays. Older ones have only money and done. jobs: how many there are. */
 export function read(text: string | null, jobs: number): Save | null {
@@ -16,6 +19,8 @@ export function read(text: string | null, jobs: number): Save | null {
     if (typeof s.hour === 'number' && s.hour >= 0 && s.hour < 24) o.hour = s.hour
     if (isMode(s.mode)) o.mode = s.mode; if (typeof s.car === 'string' && Object.hasOwn(SPEC, s.car) && !['car', 'jeep', 'plane', 'heli'].includes(s.car)) o.car = s.car as Order
     if (isWho(s.who)) o.who = s.who
+    o.rested = s.rested === true; if (typeof s.fed === 'number' && s.fed > 0) o.fed = Math.min(24, s.fed)
+    if (s.food && typeof s.food === 'object') for (const k of Object.keys(GOODS) as Good[]) o.food[k] = whole((s.food as Record<string, unknown>)[k], 0, MOST, o.food[k])
     if (Array.isArray(s.book)) o.book = s.book.filter((e) => e && typeof e.what === 'string' && Number.isFinite(e.sum)).slice(0, 30).map((e) => ({ what: e.what.slice(0, 60), sum: e.sum }))
     return o
 }

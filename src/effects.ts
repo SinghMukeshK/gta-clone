@@ -3,7 +3,7 @@ import { paint } from './props.ts'
 import type { Vehicle } from './vehicle.ts'
 
 /** Something that broke or bumped since the last picture. */
-export type Burst = { what: 'crash' | 'glass' | 'wood' | 'post' | 'boom' | 'wall' | 'tree'; at: THREE.Vector3; way: THREE.Vector3; hard: number; colour?: number }
+export type Burst = { what: 'crash' | 'glass' | 'wood' | 'post' | 'boom' | 'wall' | 'tree' | 'steam'; at: THREE.Vector3; way: THREE.Vector3; hard: number; colour?: number }
 type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; from: number; to: number; colour: number[]; dark: number; alpha: number; rise: number }
 type Bit = { p: THREE.Vector3; v: THREE.Vector3; spin: THREE.Vector3; turn: THREE.Euler; size: THREE.Vector3; age: number; life: number }
 const PUFFS = 420, BITS = 320, R = Math.random, some = (k: number) => (R() - 0.5) * 2 * k
@@ -61,6 +61,7 @@ export class Effects {
             this.spark(at, way, Math.min(60, 8 + hard * 3), 5 + hard * 0.7); for (let i = 0; i < n(3 + hard * 0.7); i++) this.puff(at, fly(2.5, 1.5), 0.9 + R() * 0.8, 0.5, 2 + hard * 0.1, [0.62, 0.56, 0.48], 0.42)
             if (hard > 5) for (let i = 0; i < n(Math.min(16, hard)); i++) this.bit(at, fly(6, 6), [0.05 + R() * 0.3, 0.03, 0.05 + R() * 0.16], i % 3 ? colour : 0x1d1f22)
         } else if (what === 'glass') for (let i = 0; i < n(38); i++) this.bit(at.clone().add(new THREE.Vector3(some(0.6), some(0.25), some(0.6))), fly(5, 4), [0.03 + R() * 0.07, 0.01, 0.03 + R() * 0.07], i % 2 ? 0xcfe6ee : 0x8fb4c0, 2.4)
+        else if (what === 'steam') this.puff(at.clone().add(new THREE.Vector3(some(0.05), 0, some(0.05))), new THREE.Vector3(some(0.05), 0.25 + R() * 0.1, some(0.05)), 1 + R() * 0.5, 0.07, 0.3, [0.95, 0.95, 0.93], Math.min(0.3, hard), 0.12)
         else if (what === 'wall') { // broken plaster and brick, dust, and a mark that stays
             const o = this.scars[this.nextScar++ % this.scars.length], size = Math.min(6, 2 + hard * 0.16); o.position.copy(at).addScaledVector(way, 0.05); o.lookAt(at.clone().add(way)); o.rotateZ(R() * 6.3); o.scale.set(size, size, 1); o.visible = true
             const out = () => way.clone().multiplyScalar(1 + R() * 6).add(new THREE.Vector3(some(3.5), R() * 4, some(3.5))), from = () => at.clone().addScaledVector(way, 0.3).add(new THREE.Vector3(some(1), some(1), some(1)))

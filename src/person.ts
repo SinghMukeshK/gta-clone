@@ -64,11 +64,13 @@ export class Person {
     vel = new THREE.Vector3(); yaw = 0; grounded = true
     astride = false // rides with the legs on both sides, as on a bike
     state: 'up' | 'down' | 'rising' | 'riding' = 'up'
+    doing: '' | 'cook' | 'eat' = '' // what the hands do while standing
+    lying = false // on a bed; the state is 'riding' then, as nobody bumps into who lies there
     sure = false // cheat code: jumps high, and always lands on the feet
     landing = 0 // speed of the last landing, for the camera
     private rag: Partial<Record<Part, Track>> | null = null
     private downFor = 0; private still = 0; private rising = 0; private stride = 0
-    private punching = 0; private fist: 'L' | 'R' = 'R'
+    private beat = 0; private punching = 0; private fist: 'L' | 'R' = 'R'
 
     constructor(scene: THREE.Object3D, world: RAPIER.World, look: Look, at: THREE.Vector3, isPlayer = false) {
         this.world = world; this.isPlayer = isPlayer
@@ -221,7 +223,10 @@ export class Person {
         const rate = this.state === 'rising' ? 5 : this.punching > 0 ? 38 : 20
         const to = (n: Part, x: number, y = 0, z = 0) => J[n].quaternion.slerp(Q.setFromEuler(E.set(x, y, z, 'YXZ')), 1 - Math.exp(-rate * dt))
         let high = 0.92 + Math.abs(c) * 0.05 * swing - 0.03 * swing
-        if (riding) {
+        if (this.lying) {
+            high = 0.92; to('hips', 0); to('spine', 0.04); to('head', 0.22)
+            for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, 0, 0, s * 0.06); to(`shin${n}`, 0.04); to(`arm${n}`, -0.06, 0, s * 0.22); to(`fore${n}`, -0.25) }
+        } else if (riding) {
             high = 0.92; const bike = this.astride; to('hips', bike ? 0.15 : 0); to('spine', bike ? 0.5 : 0.08); to('head', bike ? -0.45 : 0)
             if (bike) for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -1.3, s * 0.4); to(`shin${n}`, 1.75); to(`arm${n}`, -1.35, s * 0.1); to(`fore${n}`, -0.3) } else
             for (const n of ['L', 'R'] as const) { to(`leg${n}`, -1.45, n === 'L' ? 0.15 : -0.15); to(`shin${n}`, 1.35); to(`arm${n}`, -0.95, n === 'L' ? 0.1 : -0.1); to(`fore${n}`, -0.35) }
@@ -238,6 +243,8 @@ export class Person {
                 const side = n === 'L' ? 1 : -1
                 if (hit && this.fist === n) { to(`arm${n}`, -1.55, 0, 0); to(`fore${n}`, 0) }
                 else if (guard) { to(`arm${n}`, -0.7, 0, side * 0.15); to(`fore${n}`, -1.9) }
+                else if (this.doing && n === 'R') { this.beat += dt; const b = this.beat; if (this.doing === 'cook') { to('armR', -0.95 + Math.sin(b * 5) * 0.06, 0.1 + Math.cos(b * 5) * 0.1); to('foreR', -0.75) } else { const up = 0.5 - 0.5 * Math.cos(b * 5.2); to('armR', -0.75 - up * 0.35, 0.25 * up); to('foreR', -0.8 - up * 1.75) } }
+                else if (this.doing === 'cook') { to('armL', -0.75, -0.1); to('foreL', -0.9) }
                 else { to(`arm${n}`, side * s * 0.8 * swing, 0, side * 0.09); to(`fore${n}`, -0.18 - run * 1.25) }
             }
         }
