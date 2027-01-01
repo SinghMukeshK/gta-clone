@@ -3,10 +3,18 @@ import { paint } from './props.ts'
 import type { Vehicle } from './vehicle.ts'
 
 /** Something that broke or bumped since the last picture. */
-export type Burst = { what: 'crash' | 'glass' | 'wood' | 'post' | 'boom'; at: THREE.Vector3; way: THREE.Vector3; hard: number; colour?: number }
+export type Burst = { what: 'crash' | 'glass' | 'wood' | 'post' | 'boom' | 'wall' | 'tree'; at: THREE.Vector3; way: THREE.Vector3; hard: number; colour?: number }
 type Puff = { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number; from: number; to: number; colour: number[]; dark: number; alpha: number; rise: number }
 type Bit = { p: THREE.Vector3; v: THREE.Vector3; spin: THREE.Vector3; turn: THREE.Euler; size: THREE.Vector3; age: number; life: number }
 const PUFFS = 420, BITS = 320, R = Math.random, some = (k: number) => (R() - 0.5) * 2 * k
+
+/** What an aircraft leaves in a wall: a dark hole with cracks around it. */
+const crater = () => paint(256, 256, (c) => {
+    c.clearRect(0, 0, 256, 256); const ring = (r: number, rough: number, fill: string) => { c.fillStyle = fill; c.beginPath(); for (let i = 0; i < 34; i++) { const a = i / 34 * Math.PI * 2, d = r * (1 + (R() - 0.5) * rough); c.lineTo(128 + Math.cos(a) * d, 128 + Math.sin(a) * d) } c.closePath(); c.fill() }
+    const soot = c.createRadialGradient(128, 128, 20, 128, 128, 126); soot.addColorStop(0, 'rgba(30,25,20,.75)'); soot.addColorStop(1, 'rgba(30,25,20,0)'); c.fillStyle = soot; c.fillRect(0, 0, 256, 256)
+    c.strokeStyle = 'rgba(28,22,17,.85)'; for (let i = 0; i < 15; i++) { let a = i / 15 * 6.3 + R() * 0.3, x = 128, y = 128; c.lineWidth = 3.4 - R() * 2; c.beginPath(); c.moveTo(x, y); const far = 5 + R() * 5; for (let k = 0; k < far; k++) { a += some(0.45); x += Math.cos(a) * 12; y += Math.sin(a) * 12; c.lineTo(x, y) } c.stroke() }
+    ring(62, 0.4, '#8d5a43'); ring(50, 0.45, '#5a4a3c'); ring(36, 0.5, '#15110e')
+})
 
 /** Soft round clouds: smoke, dust and flames. All of them are one thing to draw. */
 class Cloud {
@@ -35,7 +43,9 @@ class Cloud {
 export class Effects {
     /** How much of it: less on slow devices. */
     amount = 1; private smoke: Cloud; private fire: Cloud; private bits: Bit[] = []; private mesh: THREE.InstancedMesh; private sparks: THREE.LineSegments; private lit: { p: THREE.Vector3; v: THREE.Vector3; age: number; life: number }[] = []; private due = 0
+    private scars: THREE.Mesh[] = []; private nextScar = 0
     constructor(scene: THREE.Object3D) {
+        const hole = new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, map: crater() }), flat = new THREE.PlaneGeometry(1, 1); for (let i = 0; i < 12; i++) { const o = new THREE.Mesh(flat, hole); o.visible = false; o.receiveShadow = true; o.renderOrder = 1; scene.add(o); this.scars.push(o) }
         this.smoke = new Cloud(scene, false); this.fire = new Cloud(scene, true)
         this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.6 }), BITS); this.mesh.setColorAt(0, new THREE.Color(1, 1, 1)); this.mesh.count = 0; this.mesh.frustumCulled = false; this.mesh.castShadow = false; scene.add(this.mesh)
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(200 * 6), 3)); this.sparks = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); this.sparks.frustumCulled = false; this.sparks.visible = false; scene.add(this.sparks)
@@ -51,6 +61,12 @@ export class Effects {
             this.spark(at, way, Math.min(60, 8 + hard * 3), 5 + hard * 0.7); for (let i = 0; i < n(3 + hard * 0.7); i++) this.puff(at, fly(2.5, 1.5), 0.9 + R() * 0.8, 0.5, 2 + hard * 0.1, [0.62, 0.56, 0.48], 0.42)
             if (hard > 5) for (let i = 0; i < n(Math.min(16, hard)); i++) this.bit(at, fly(6, 6), [0.05 + R() * 0.3, 0.03, 0.05 + R() * 0.16], i % 3 ? colour : 0x1d1f22)
         } else if (what === 'glass') for (let i = 0; i < n(38); i++) this.bit(at.clone().add(new THREE.Vector3(some(0.6), some(0.25), some(0.6))), fly(5, 4), [0.03 + R() * 0.07, 0.01, 0.03 + R() * 0.07], i % 2 ? 0xcfe6ee : 0x8fb4c0, 2.4)
+        else if (what === 'wall') { // broken plaster and brick, dust, and a mark that stays
+            const o = this.scars[this.nextScar++ % this.scars.length], size = Math.min(6, 2 + hard * 0.16); o.position.copy(at).addScaledVector(way, 0.05); o.lookAt(at.clone().add(way)); o.rotateZ(R() * 6.3); o.scale.set(size, size, 1); o.visible = true
+            const out = () => way.clone().multiplyScalar(1 + R() * 6).add(new THREE.Vector3(some(3.5), R() * 4, some(3.5))), from = () => at.clone().addScaledVector(way, 0.3).add(new THREE.Vector3(some(1), some(1), some(1)))
+            for (let i = 0; i < n(Math.min(60, 14 + hard * 1.6)); i++) this.bit(from(), out(), [0.08 + R() * 0.4, 0.06 + R() * 0.2, 0.08 + R() * 0.3], [0xb9a888, 0x8f7f66, 0x9a4f36, 0x6e675c][i % 4], 7); for (let i = 0; i < n(Math.min(26, 8 + hard * 0.6)); i++) this.puff(from(), out().multiplyScalar(0.6), 1.8 + R() * 1.8, 1, 4 + hard * 0.08, [0.66, 0.6, 0.51], 0.55, 0.3); this.spark(at, way, 40, 9)
+        }
+        else if (what === 'tree') { for (let i = 0; i < n(46); i++) this.bit(at.clone().add(new THREE.Vector3(some(1.8), R() * 2.5, some(1.8))), new THREE.Vector3(some(4), R() * 4, some(4)), [0.1 + R() * 0.22, 0.02, 0.08 + R() * 0.16], [0x4f7d35, 0x3e6a2b, 0x6b4a2c][i % 3], 5); for (let i = 0; i < n(6); i++) this.puff(at, fly(2, 1.5), 1.2, 0.6, 2.4, [0.45, 0.5, 0.32], 0.35) }
         else if (what === 'wood') { for (let i = 0; i < n(22); i++) this.bit(at.clone().add(new THREE.Vector3(some(0.8), R() * 0.4, some(0.5))), fly(7, 7), [0.4 + R() * 0.8, 0.05, 0.1 + R() * 0.08], [0x9a6b3d, 0x7d5430, 0x2b7a78][i % 3], 5); for (let i = 0; i < n(6); i++) this.puff(at, fly(2, 1.5), 1.2, 0.6, 2.2, [0.6, 0.5, 0.38], 0.35) }
         else if (what === 'post') { this.spark(at.clone().setY(0.6), way, 26, 8); this.spark(at.clone().setY(6.5), way, 24, 5); for (let i = 0; i < n(5); i++) this.puff(at.clone().setY(0.3), fly(2, 1), 1, 0.4, 1.8, [0.6, 0.55, 0.48], 0.4); for (let i = 0; i < n(12); i++) this.bit(at.clone().setY(6.6), fly(3, 2), [0.05, 0.02, 0.07], 0xfff0c8, 2) }
         else {

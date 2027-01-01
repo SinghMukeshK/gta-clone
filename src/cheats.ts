@@ -12,10 +12,10 @@ const flip = (word: string, on: string, off: string) => (g: Game) => { if (g.per
 const send = (kind: Order, name: string) => (g: Game) => g.deliver(kind) ? `${name} is waiting at the kerb near you` : `No room for ${name.toLowerCase()} here: try from another street`
 
 export const CHEATS: Cheat[] = [
-    { word: 'CASH', title: '₹10,000', run: (g) => { g.money += 10000; g.changed = true; g.noise('cash', g.me.centre()); return '₹10,000 in your pocket' } },
+    { word: 'CASH', title: '₹10,000', run: (g) => { g.paid(10000, 'Cheat code CASH'); g.noise('cash', g.me.centre()); return '₹10,000 in your pocket' } },
     { word: 'CALM', title: 'Police go home', run: (g) => { g.police?.clear(); return 'The police have forgotten you' } },
     { word: 'SAFE', title: 'Police ignore you', lasts: true, run: (g) => { if (!g.perks.has('SAFE')) g.police?.clear(); return flip('SAFE', 'The police look the other way', 'The police are watching again')(g) } },
-    { word: 'COPS', title: 'One more star', run: (g) => { g.perks.delete('SAFE'); return g.police?.raise() ? 'Now they are really after you' : 'All the police of Mumbai are after you already' } },
+    { word: 'COPS', title: 'One more star', run: (g) => { if (!g.rules.police) return 'The police have the evening off'; g.perks.delete('SAFE'); return g.police?.raise() ? 'Now they are really after you' : 'All the police of Mumbai are after you already' } },
     { word: 'MEND', title: 'Repair the vehicle', run: (g) => { if (!g.driving) return 'Get into a vehicle first'; g.car.mend(); return 'As good as new' } },
     { word: 'TANK', title: 'No damage to your vehicle', lasts: true, run: flip('TANK', 'Nothing can dent your vehicle', 'Your vehicle can be damaged again') },
     { word: 'FAST', title: 'Faster vehicles', lasts: true, run: flip('FAST', 'Your vehicle is much faster', 'Your vehicle has its usual speed') },

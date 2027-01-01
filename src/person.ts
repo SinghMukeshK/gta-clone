@@ -32,6 +32,8 @@ function skeleton() {
 
 const skins = new Map<string, THREE.BufferGeometry>()
 const skin = (look: Look, detail: Detail) => { const key = detail + JSON.stringify(look); let g = skins.get(key); if (!g) skins.set(key, g = buildBody(look, NAMES, detail)); return g }
+/** Somebody who only stands there, for a picture. */
+export function standing(look: Look) { const { root, joint } = figure(look, 0); joint.armL.rotation.z = 0.09; joint.armR.rotation.z = -0.09; return root }
 /** The whole body as one shape that bends with the joints: one thing to draw for each person. */
 function figure(look: Look, detail: Detail) {
     const { root, joint } = skeleton(); root.updateMatrixWorld(true)
@@ -81,7 +83,7 @@ export class Person {
     }
 
     /** Other clothes. */
-    wear(look: Look) { this.look = look; this.mesh.geometry = skin(look, this.detail) }
+    wear(look: Look) { this.look = look; this.mesh.geometry = skin(look, this.isPlayer ? 0 : this.detail) }
     private look: Look; private detail: 1 | 2 = 2
     /** Close to the player people are drawn in full. */
     seen(far: number) { const d = far < (this.detail === 1 ? NEAR + 2 : NEAR) ? 1 : 2; if (d !== this.detail) { this.detail = d; this.mesh.geometry = skin(this.look, d) } }

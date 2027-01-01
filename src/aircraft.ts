@@ -10,6 +10,10 @@ const UP = new THREE.Vector3(0, 1, 0)
 /** A helicopter or a small plane. Flown the easy way: it keeps itself level, and never falls out of the sky at once. */
 export class Aircraft extends Vehicle {
     home: { at: THREE.Vector3; yaw: number }; height = 0; landed = true; power = 0; turned = false // turned: at the edge of the city, on its way back
+    /** Too badly hit to fly: it falls, and lies where it comes to rest. */
+    /** was: how it moved just before the last knock. fresh: that knock was not dealt with yet. */
+    was = new THREE.Vector3(); fresh = false
+    broken = false; wet = 0; shock = 0; private dazed = 0 // wet: seconds it lies in the sea. shock: the knocks of the last moment together; dazed: seconds until the pilot has it under control again
     private rev = 0; private angle = 0; private busy = false; private world: RAPIER.World; private area: Bounds
     constructor(scene: THREE.Object3D, world: RAPIER.World, kind: 'heli' | 'plane', at: THREE.Vector3, yaw: number, area: Bounds) { super(scene, world, kind, at, yaw); this.world = world; this.home = { at: at.clone(), yaw }; this.area = area }
 
@@ -20,7 +24,12 @@ export class Aircraft extends Vehicle {
     /** gas, turn (left is 1) and lift: -1 to 1. */
     fly(gas: number, turn: number, lift: number) {
         const { body } = this, p = body.translation(), v = body.linvel(), yaw = this.yaw(), fx = Math.sin(yaw), fz = Math.cos(yaw), ride = this.rideHeight(), heli = this.kind === 'heli'
-        this.busy = true; body.setGravityScale(0, true)
+        if (this.broken) { // nobody flies this any more: it is a falling thing like any other
+            this.busy = false; body.setGravityScale(1, true); this.turned = false; this.gas = 0; const under = this.world.castRay(new RAPIER.Ray(p, { x: 0, y: -1, z: 0 }), 260, true, undefined, GROUP.onlyWorld); this.height = under ? Math.max(0, under.timeOfImpact - ride) : 0; this.landed = body.linvel().x ** 2 + body.linvel().y ** 2 + body.linvel().z ** 2 < 6
+            this.wet = p.x < this.area.west(p.z) - 3 && p.y < 2 ? this.wet + STEP : 0; this.drive(0, 0, false, 1); return
+        }
+        this.dazed = Math.max(0, this.dazed - STEP); const hold = this.dazed > 0 ? 0.05 : 1 // after a knock it goes where it was thrown for a moment
+        this.busy = true; body.setGravityScale(this.dazed > 0 ? 0.5 : 0, true)
         const hit = p.x < this.area.west(p.z) ? null : this.world.castRay(new RAPIER.Ray(p, { x: 0, y: -1, z: 0 }), 260, true, undefined, GROUP.onlyWorld), floor = hit ? p.y - hit.timeOfImpact : 0.8 // over the sea it stays just above the waves
         this.height = p.y - ride - floor; this.landed = !!hit && this.height < 0.3; const ground = this.height < 0.3
         let x: number, z: number, up: number, rate: number, nose: number, bank: number
@@ -40,15 +49,25 @@ export class Aircraft extends Vehicle {
         }
         up = Math.min(up, (TOP - p.y) * 0.6); if (up < 0) up = Math.max(up, -(1.2 + Math.max(0, this.height) * 1.1)) // softly down
         const vy = Math.max(damp(v.y, up, 3.2, STEP), -Math.max(-0.4, this.height) * 6)
-        body.setLinvel({ x, y: vy, z }, true)
+        if (hold < 1) { x = v.x + (x - v.x) * hold; z = v.z + (z - v.z) * hold; this.power *= 0.97 }
+        body.setLinvel({ x, y: hold < 1 ? v.y + (vy - v.y) * hold : vy, z }, true)
         // towards the attitude it should have; pushes from outside only last a moment
         const q = new THREE.Quaternion().copy(body.rotation() as THREE.Quaternion), goal = new THREE.Quaternion().setFromAxisAngle(UP, yaw).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(nose, 0, bank))), e = goal.multiply(q.invert()); if (e.w < 0) e.set(-e.x, -e.y, -e.z, -e.w)
-        body.setAngvel({ x: clamp(e.x * 9, -3, 3), y: clamp(e.y * 9, -1, 1) + rate, z: clamp(e.z * 9, -3, 3) }, true)
+        const w = body.angvel(), mix = (is: number, to: number) => is + (to - is) * hold; body.setAngvel({ x: mix(w.x, clamp(e.x * 9, -3, 3)), y: mix(w.y, clamp(e.y * 9, -1, 1) + rate), z: mix(w.z, clamp(e.z * 9, -3, 3)) }, true)
         this.gas = heli ? this.rev * 0.6 + Math.abs(gas) * 0.4 : this.power; this.startStep()
     }
 
+    after() {
+        super.after(); const hard = this.crash; this.shock = this.shock * 0.95 + (hard > 1 ? hard : 0); if (hard > 4) { this.was.copy(this.before); this.fresh = true } if (hard < 2.5 || !this.busy && !this.broken) return
+        this.dazed = Math.max(this.dazed, Math.min(1.6, 0.3 + hard * 0.07)); if (!this.tough && !this.broken && (this.shock > 11 || this.harm >= 0.55)) this.wreck()
+    }
+    /** The blades snap, and it spins as it was hit. */
+    wreck() { this.broken = true; this.busy = false; this.power = 0; this.body.setGravityScale(1, true); for (const r of this.parts.rotors) r.o.scale.set(r.axis === 'x' ? 1 : 0.45, r.axis === 'y' ? 1 : 0.45, r.axis === 'z' ? 1 : 0.45) }
+    boom() { super.boom(); this.wreck() }
+    mend() { super.mend(); this.broken = false; this.dazed = this.shock = this.wet = 0; for (const r of this.parts.rotors) r.o.scale.setScalar(1) }
+
     draw(a: number) {
-        super.draw(a); if (!this.busy) this.rev = Math.max(0, this.rev - 0.006); this.angle += this.rev * 0.62
+        super.draw(a); if (!this.busy) this.rev = Math.max(0, this.rev - (this.broken ? 0.03 : 0.006)); this.angle += this.rev * 0.62
         for (const r of this.parts.rotors) r.o.rotation[r.axis] = this.angle * r.fast
     }
 }

@@ -50,7 +50,7 @@ export class Quality {
             const mesh = o as THREE.Mesh; if (!mesh.isMesh || mesh === this.blobs || Array.isArray(mesh.material)) return
             if (!plain) { if (mesh.userData.full) { mesh.material = mesh.userData.full; delete mesh.userData.full } return }
             const from = mesh.material as THREE.MeshStandardMaterial; if (!from.isMeshStandardMaterial) return
-            let to = this.swaps.get(from); if (!to) { to = new THREE.MeshLambertMaterial({ color: from.color, map: from.map, vertexColors: from.vertexColors, side: from.side, transparent: from.transparent, opacity: from.opacity, emissive: from.emissive, emissiveMap: from.emissiveMap, emissiveIntensity: from.emissiveIntensity }); this.swaps.set(from, to) }
+            let to = this.swaps.get(from); if (!to) { to = new THREE.MeshLambertMaterial({ color: from.color, map: from.map, vertexColors: from.vertexColors, side: from.side, transparent: from.transparent, opacity: from.opacity, emissive: from.emissive, emissiveMap: from.emissiveMap, emissiveIntensity: from.emissiveIntensity }); if (from.userData.glow) { to.onBeforeCompile = from.onBeforeCompile; to.customProgramCacheKey = () => 'glowing, plain' } this.swaps.set(from, to) }
             mesh.userData.full = from; mesh.material = to
         })
     }

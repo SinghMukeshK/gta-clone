@@ -29,7 +29,7 @@ export const SPEC: Record<Kind, Spec> = {
     truck: { name: 'truck', top: 20, pull: 4.5, mass: 6000, half: [1.15, 0.5, 3.6], low: 0.35, cabin: { half: [1.12, 0.85, 3.5], at: [0, 1.5, -0.05] }, wheels: four(0.95, 2.45, -2.1), shown: four(0.98, 2.45, -2.1), radius: 0.5, rest: 0.3, hub: -0.25, seat: [-0.55, -0.17, 2.45], size: 1, door: -1.8, far: 11.5, eye: 2.5, lock: 0.62 },
     // Like the auto, the bike stands on four wheels in the physics, a little apart, and only leans for the eye.
     bike: { name: 'bike', top: 33.4, pull: 9.5, mass: 230, half: [0.26, 0.3, 0.95], low: 0.12, cabin: { half: [0.2, 0.2, 0.3], at: [0, 0.6, -0.15] }, wheels: four(0.42, 0.7, -0.7), shown: [{ x: 0, z: -0.7 }, { x: 0, z: 0.7, steer: true }], radius: 0.31, rest: 0.22, hub: -0.05, seat: [0, -0.34, -0.22], size: 0.9, door: -0.95, far: 5, eye: 1.15, lock: 0.5 },
-    heli: { name: 'helicopter', top: 27, pull: 0, mass: 1200, half: [0.85, 0.75, 1.7], low: 0.25, cabin: { half: [0.2, 0.25, 1.9], at: [0, 0.6, -3.3] }, wheels: four(0.95, 1.1, -1.1), shown: [], radius: 0.2, rest: 0.25, hub: -0.5, seat: [-0.36, -0.55, 0.45], size: 0.95, door: -1.7, far: 11, eye: 1.8, lock: 0.3 },
+    heli: { name: 'helicopter', top: 27, pull: 0, mass: 1200, half: [0.85, 0.75, 1.7], low: 0.25, cabin: { half: [0.2, 0.25, 1.9], at: [0, 0.6, -3.3] }, wheels: four(0.95, 1.1, -1.1), shown: [], radius: 0.2, rest: 0.25, hub: -0.5, seat: [-0.26, -0.8, 0.5], size: 0.84, door: -1.7, far: 11, eye: 1.8, lock: 0.3 },
     plane: { name: 'plane', top: 44, pull: 0, mass: 900, half: [0.55, 0.55, 3.2], low: 0.2, cabin: { half: [4.6, 0.1, 0.7], at: [0, 1.15, 0.5] }, wheels: four(0.95, 1.1, -2.2), shown: [{ x: 1, z: 1.1 }, { x: -1, z: 1.1 }, { x: 0, z: -2.9 }], radius: 0.27, rest: 0.25, hub: -0.4, seat: [-0.02, -0.55, 0.15], size: 0.9, door: -1.5, far: 13, eye: 2, lock: 0.3 },
     bus: { name: 'bus', top: 16, pull: 3.6, mass: 7000, half: [1.2, 0.7, 4.6], low: 0.25, cabin: { half: [1.18, 0.75, 4.55], at: [0, 1.65, 0] }, wheels: four(1.02, 2.9, -2.6), shown: four(1.05, 2.9, -2.6), radius: 0.46, rest: 0.3, hub: -0.35, seat: [-0.7, -0.05, 3.7], size: 1, door: -1.8, far: 12, eye: 2.6, lock: 0.62 },
 }
@@ -89,8 +89,8 @@ function saloon(taxi: boolean, colour: number, shape?: { len: number; roof: [num
         lamps: [[0.56, 0.14, len + 0.02], [-0.56, 0.14, len + 0.02]], lampSize: taxi ? 0.115 : 0.1, tails: [[0.62, 0.14, -len - 0.02], [-0.62, 0.14, -len - 0.02]], bar: [-0.34, 0.42, 0.48],
     }
 }
-function bus(): Model {
-    const red = 0xb3231d, cream = 0xf0e4c8, dark = 0x23262a, win = 0x33444d
+function bus(red = 0xb3231d): Model {
+    const cream = 0xf0e4c8, dark = 0x23262a, win = 0x33444d
     return {
         body: [slab([[-4.62, -0.45], [-4.62, 2.35], [-4.5, 2.45], [4.5, 2.45], [4.62, 2.3], [4.68, 1], [4.68, -0.45]], 2.42, red), box(2.45, 0.09, 9.26, cream, 0, 0.72, 0), box(2.45, 0.12, 9.2, cream, 0, 1.98, 0), box(2.5, 0.16, 0.1, dark, 0, -0.32, 4.7), box(2.5, 0.16, 0.1, dark, 0, -0.32, -4.66), box(1.5, 0.3, 0.05, 0x14161a, 0, 2.12, 4.68), box(0.5, 0.13, 0.03, 0xf4d03f, 0, -0.1, 4.72),
             ...Array.from({ length: 6 }, (_, i) => both((s) => [box(0.02, 0.98, 0.1, red, s * 1.235, 1.35, -3.1 + i * 1.2)])).flat(), box(0.03, 2, 0.95, dark, 1.225, 0.75, 3.9), box(0.03, 2, 0.95, dark, 1.225, 0.75, -3.95)],
@@ -109,8 +109,8 @@ function jeep(): Model {
     }
 }
 /** A short, upright off-roader: two doors, white roof, the spare wheel on its back. */
-function suv(): Model {
-    const green = GREEN, white = 0xeeeee8, black = 0x15171a, clad = 0x26292c, silver = 0xc3c6c8, win = 0x1f2a31, axle = -0.235, belt = 0.645
+function suv(green = GREEN): Model {
+    const white = 0xeeeee8, black = 0x15171a, clad = 0x26292c, silver = 0xc3c6c8, win = 0x1f2a31, axle = -0.235, belt = 0.645
     // The side has real wheel arches, seen from the front one to the back one.
     const arch = (z: number, r: number, low: number, n = 14): [number, number][] => { const a = Math.asin((low - axle) / r); return Array.from({ length: n + 1 }, (_, i) => { const t = a + (Math.PI - 2 * a) * i / n; return [z + Math.cos(t) * r, axle + Math.sin(t) * r] }) }
     const flare = (z: number, s: number): Piece => { const o = new THREE.Shape([...arch(z, 0.56, -0.07), ...arch(z, 0.46, -0.07).reverse()].map(([a, b]) => new THREE.Vector2(a, b))); return { geo: new THREE.ExtrudeGeometry(o, { depth: 0.05, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 2 }), color: green, at: [s > 0 ? 0.965 : -0.915, 0, 0], turn: [0, -Math.PI / 2, 0] } }
@@ -146,7 +146,9 @@ const rod = (r0: number, r1: number, len: number, color: number, at: V3, turn: V
 function heli(): Model {
     const black = 0x17181a, yellow = 0xf0b90b, grey = 0x7d8387
     return {
-        body: [ball(1, [0, 0.2, -0.45], [0.88, 0.85, 1.35], yellow), box(1.5, 0.2, 2.6, black, 0, -0.42, 0.1), rod(0.13, 0.3, 3.9, black, [0, 0.62, -3.2], [-Math.PI / 2, 0, 0]), box(0.06, 1.15, 0.55, yellow, 0, 1, -5, -0.35), box(1.5, 0.05, 0.4, yellow, 0, 0.62, -4.5), box(0.62, 0.42, 1.2, black, 0, 1.12, -0.5), rod(0.06, 0.08, 0.6, grey, [0, 1.55, -0.3], [0, 0, 0]),
+        // the glass nose has a frame and a floor, so the pilot sits in a cabin with or without the glass
+        body: [ball(1, [0, 0.2, -0.72], [0.88, 0.85, 0.95], yellow), { geo: new THREE.SphereGeometry(1, 24, 8, 0, Math.PI * 2, Math.PI * 0.6, Math.PI * 0.4), color: yellow, at: [0, 0.18, 0.75], scale: [0.86, 0.82, 1.07] },
+            { geo: new THREE.TorusGeometry(1, 0.035, 6, 44), color: black, at: [0, 0.18, 0.75], scale: [1.06, 0.81, 0.85], turn: [0, Math.PI / 2, 0] }, { geo: new THREE.TorusGeometry(1, 0.035, 6, 44), color: black, at: [0, 0.18, 0.75], scale: [0.85, 1.06, 0.81], turn: [Math.PI / 2, 0, 0] }, { geo: new THREE.TorusGeometry(1, 0.04, 6, 36), color: black, at: [0, 0.18, 0.75], scale: [0.85, 0.81, 1] }, box(1.5, 0.2, 2.6, black, 0, -0.42, 0.1), rod(0.13, 0.3, 3.9, black, [0, 0.62, -3.2], [-Math.PI / 2, 0, 0]), box(0.06, 1.15, 0.55, yellow, 0, 1, -5, -0.35), box(1.5, 0.05, 0.4, yellow, 0, 0.62, -4.5), box(0.62, 0.42, 1.2, black, 0, 1.12, -0.5), rod(0.06, 0.08, 0.6, grey, [0, 1.55, -0.3], [0, 0, 0]),
             ...both((s) => [rod(0.045, 0.045, 3.4, grey, [s * 0.95, -0.98, 0], [Math.PI / 2, 0, 0]), box(0.05, 0.62, 0.05, grey, s * 0.84, -0.72, 0.8, 0, s * 0.35), box(0.05, 0.62, 0.05, grey, s * 0.84, -0.72, -0.8, 0, s * 0.35)])],
         dull: [box(1.3, 0.14, 0.5, 0x5a2018, 0, -0.24, 0.42), box(1.3, 0.6, 0.12, 0x5a2018, 0, 0.1, 0.12, -0.1), box(1, 0.35, 0.15, 0x1d1e20, 0, -0.15, 1.35)],
         panes: [ball(1, [0, 0.18, 0.75], [0.84, 0.8, 1.05], 0xffffff)], lamps: [[0, -0.45, 1.5]], lampSize: 0.13, tails: [[0, 1.5, -5.25]],
@@ -171,8 +173,8 @@ const sheet = (a: [number, number], b: [number, number], wide: number): Piece =>
 /** Glass, or anything flat, on a side. */
 const flat = (pts: Side, x: number, color = 0xffffff): Piece => ({ geo: new THREE.ShapeGeometry(new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)))), color, at: [x, 0, 0], turn: [0, -Math.PI / 2, 0] })
 
-function sport(): Model {
-    const blue = 0x1f5fe0, black = 0x15171a, axle = -0.16, seat = 0x26282c, roof: Side = [[0.78, 0.37], [-0.05, 0.79], [-0.72, 0.78], [-1.62, 0.44]]
+function sport(blue = 0x1f5fe0): Model {
+    const black = 0x15171a, axle = -0.16, seat = 0x26282c, roof: Side = [[0.78, 0.37], [-0.05, 0.79], [-0.72, 0.78], [-1.62, 0.44]]
     return {
         body: [
             slab([[-2.06, -0.08], [-2.1, 0.3], [-1.98, 0.42], [-1.2, 0.43], [-0.6, 0.36], [0.78, 0.36], [1.35, 0.32], [1.85, 0.16], [2.08, 0], [2.08, -0.08], ...arc(1.28, axle, 0.43, -0.08), ...arc(-1.28, axle, 0.43, -0.08)], 1.78, blue), box(0.95, 0.4, 3.7, black, 0, -0.06, 0),
@@ -215,8 +217,8 @@ function truck(): Model {
         lamps: [[0.9, 0.12, 3.63], [-0.9, 0.12, 3.63]], lampSize: 0.13, tails: [[1, -0.28, -3.54], [0.84, -0.28, -3.54], [-1, -0.28, -3.54], [-0.84, -0.28, -3.54]], bar: [-0.55, 1.1, 3.05],
     }
 }
-function bike(): Model {
-    const red = 0xd01f1a, black = 0x17181a, grey = 0x6d7276, silver = 0xb9bdc0
+function bike(red = 0xd01f1a): Model {
+    const black = 0x17181a, grey = 0x6d7276, silver = 0xb9bdc0
     return {
         body: [
             slab([[-0.22, -0.2], [-0.3, 0.05], [0.02, 0.3], [0.45, 0.42], [0.74, 0.42], [0.92, 0.24], [0.72, 0.16], [0.5, 0], [0.42, -0.2]], 0.34, red), box(0.35, 0.13, 0.36, black, 0, 0.06, 0.12, -0.5), ball(1, [0, 0.45, 0.14], [0.17, 0.15, 0.32], red), slab([[-0.2, 0.34], [-0.55, 0.4], [-0.94, 0.56], [-0.98, 0.62], [-0.56, 0.5], [-0.2, 0.44]], 0.22, red), box(0.3, 0.24, 0.34, grey, 0, -0.08, -0.14), box(0.18, 0.1, 0.5, black, 0, 0.24, -0.3),
@@ -251,8 +253,8 @@ function badge(root: THREE.Group) {
     return [[0.28, 0xff2412], [-0.28, 0x2a5cff]].map(([x, c]) => { const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.1 }), o = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.13, 0.2), m); o.position.set(x, 1.43, -0.1); root.add(o); return m })
 }
 
-function build(kind: Kind, colour = COLOURS[Math.floor(Math.random() * COLOURS.length)]) {
-    const m = kind === 'auto' ? auto() : kind === 'bus' ? bus() : kind === 'jeep' ? jeep() : kind === 'suv' ? suv() : kind === 'sport' ? sport() : kind === 'cop' ? cop() : kind === 'ambulance' ? ambulance() : kind === 'truck' ? truck() : kind === 'bike' ? bike() : kind === 'heli' ? heli() : kind === 'plane' ? plane() : saloon(kind === 'taxi', colour), spec = SPEC[kind], root = new THREE.Group()
+function build(kind: Kind, colour?: number) {
+    const m = kind === 'auto' ? auto() : kind === 'bus' ? bus(colour) : kind === 'jeep' ? jeep() : kind === 'suv' ? suv(colour) : kind === 'sport' ? sport(colour) : kind === 'cop' ? cop() : kind === 'ambulance' ? ambulance() : kind === 'truck' ? truck() : kind === 'bike' ? bike(colour) : kind === 'heli' ? heli() : kind === 'plane' ? plane() : saloon(kind === 'taxi', colour ?? COLOURS[Math.floor(Math.random() * COLOURS.length)]), spec = SPEC[kind], root = new THREE.Group()
     if (kind === 'ambulance') m.body.push(...both((s) => star(0.27, s * 0.91, 1.12, -1.95)))
     const add = (p: Piece[], mat: THREE.Material, cast = true) => { const o = new THREE.Mesh(join(p), mat); o.castShadow = cast; o.receiveShadow = cast; root.add(o); return o }
     const soft = [add(m.body, shine)]; if (m.dull) soft.push(add(m.dull, painted)); const panes = add(m.panes, glass, false)
@@ -263,17 +265,17 @@ function build(kind: Kind, colour = COLOURS[Math.floor(Math.random() * COLOURS.l
     let bar: THREE.Object3D | null = null
     if (m.bar) {
         bar = new THREE.Group(); bar.position.set(...m.bar); root.add(bar)
-        const handle = kind === 'auto' || kind === 'bike', ring = kind === 'bike' ? join([{ geo: new THREE.CylinderGeometry(0.016, 0.016, 0.6, 8), color: 0x17181a, turn: [0, 0, Math.PI / 2] }, ...both((s) => [box(0.1, 0.04, 0.04, 0x17181a, s * 0.27, 0, 0), rod(0.024, 0.024, 0.66, 0xb9bdc0, [s * 0.1, -0.3, 0.1], [-0.31, 0, 0])]), box(0.15, 0.03, 0.34, 0xd01f1a, 0, -0.29, 0.22)]) : kind === 'auto' ? join([{ geo: new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), color: 0x55585c, turn: [0, 0, Math.PI / 2] }, { geo: new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8), color: 0x55585c, at: [0, -0.28, 0.08], turn: [-0.25, 0, 0] }]) : join([{ geo: new THREE.TorusGeometry(0.18, 0.016, 8, 22), color: 0x111111 }, box(0.34, 0.02, 0.02, 0x111111, 0, 0, 0)])
+        const handle = kind === 'auto' || kind === 'bike', ring = kind === 'bike' ? join([{ geo: new THREE.CylinderGeometry(0.016, 0.016, 0.6, 8), color: 0x17181a, turn: [0, 0, Math.PI / 2] }, ...both((s) => [box(0.1, 0.04, 0.04, 0x17181a, s * 0.27, 0, 0), rod(0.024, 0.024, 0.66, 0xb9bdc0, [s * 0.1, -0.3, 0.1], [-0.31, 0, 0])]), box(0.15, 0.03, 0.34, colour ?? 0xd01f1a, 0, -0.29, 0.22)]) : kind === 'auto' ? join([{ geo: new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), color: 0x55585c, turn: [0, 0, Math.PI / 2] }, { geo: new THREE.CylinderGeometry(0.03, 0.03, 0.6, 8), color: 0x55585c, at: [0, -0.28, 0.08], turn: [-0.25, 0, 0] }]) : join([{ geo: new THREE.TorusGeometry(0.18, 0.016, 8, 22), color: 0x111111 }, box(0.34, 0.02, 0.02, 0x111111, 0, 0, 0)])
         const w = new THREE.Mesh(ring, painted); if (!handle) w.rotation.x = -0.45; bar.add(w)
     }
     const r = spec.radius, wide = big(kind) ? 0.3 : kind === 'bike' ? 0.15 : kind === 'auto' ? 0.12 : 0.17, tyre = kind === 'suv' || kind === 'sport' ? alloy(r, 0.25) : kind === 'bike' ? alloy(r, 0.14) : join([{ geo: new THREE.CylinderGeometry(r, r, wide, 20), color: 0x131313, turn: [0, 0, Math.PI / 2] }, { geo: new THREE.CylinderGeometry(r * 0.55, r * 0.55, wide + 0.02, 12), color: 0xa9adb1, turn: [0, 0, Math.PI / 2] }, box(wide + 0.03, r * 0.9, 0.05, 0x55585c, 0, 0, 0)])
     const wheels = spec.shown.map(() => { const turn = new THREE.Group(), spin = new THREE.Mesh(tyre, painted); spin.castShadow = true; turn.add(spin); root.add(turn); return { turn, spin } })
-    soft.push(lights); return { soft, panes, root, bar, tail, wheels, rotors, flash: dress(kind, root) }
+    soft.push(lights); if (m.rotors) soft.push(panes); return { soft, panes, root, light, bar, tail, wheels, rotors, flash: dress(kind, root) }
 }
 
 /** One that only stands there, to take its picture. */
 export function showcase(kind: Kind) {
-    const s = SPEC[kind], p = build(kind, 0xe9e6df); p.wheels.forEach((w, i) => { const at = s.shown[i]; w.turn.position.set(at.x, s.hub - s.rest + 0.1, at.z) }); p.root.remove(...p.root.children.filter((o) => (o as THREE.Mesh).material === beam)); return p.root
+    const s = SPEC[kind], p = build(kind, kind === 'car' ? 0xe9e6df : undefined); p.wheels.forEach((w, i) => { const at = s.shown[i]; w.turn.position.set(at.x, s.hub - s.rest + 0.1, at.z) }); p.root.remove(...p.root.children.filter((o) => (o as THREE.Mesh).material === beam)); return p.root
 }
 
 export class Vehicle {
@@ -281,6 +283,8 @@ export class Vehicle {
     speed = 0 // forwards, m/s
     crash = 0 // how hard the last step stopped it, m/s
     paintColour: number
+    /** Its own place, for those that always go back there instead of turning up in some street. */
+    base: { at: THREE.Vector3; yaw: number } | null = null
     gas = 0 // for the sound of the engine
     driver: THREE.Object3D | null = null // the figure at the wheel, when somebody of the city drives
     role: 'police' | 'rival' | null = null; siren = false
@@ -288,12 +292,14 @@ export class Vehicle {
     harm = 0; fire = 0; sliding = false // harm: 0 new, 1 a wreck. fire: seconds it still burns
     /** The last knock, for sparks and noise; the game takes it away. */
     hit: { at: THREE.Vector3; way: THREE.Vector3; hard: number; glass: boolean } | null = null
+    /** What stopped it, in all directions: the way it went, and how fast. */
+    readonly air: boolean; private holed = false; protected before = new THREE.Vector3()
     private whole: THREE.BufferGeometry[] | null = null; private rest = 0
     private tilt = 0 // how far the bike leans into the bend
-    private before = new THREE.Vector3(); private steer = 0; private spin = 0; private lift: number[] = []
+    private steer = 0; private spin = 0; private lift: number[] = []
 
     constructor(scene: THREE.Object3D, world: RAPIER.World, kind: Kind, at: THREE.Vector3, yaw = 0, colour?: number) {
-        this.kind = kind; const s = this.spec = SPEC[kind]; this.paintColour = kind === 'taxi' ? 0xf0b90b : kind === 'auto' ? 0xf2b705 : kind === 'bus' ? 0xb3231d : kind === 'suv' ? GREEN : kind === 'sport' ? 0x1f5fe0 : kind === 'cop' ? 0x17181a : kind === 'ambulance' ? 0xf3f2ec : kind === 'truck' ? 0x2f7be0 : kind === 'bike' ? 0xd01f1a : kind === 'heli' ? 0xf0b90b : colour ?? 0xe9e6df; this.parts = build(kind, colour); scene.add(this.parts.root); this.lift = s.wheels.map(() => s.rest)
+        this.kind = kind; this.air = kind === 'heli' || kind === 'plane'; const s = this.spec = SPEC[kind]; this.paintColour = kind === 'taxi' ? 0xf0b90b : kind === 'auto' ? 0xf2b705 : kind === 'bus' ? colour ?? 0xb3231d : kind === 'suv' ? colour ?? GREEN : kind === 'sport' ? colour ?? 0x1f5fe0 : kind === 'cop' ? 0x17181a : kind === 'ambulance' ? 0xf3f2ec : kind === 'truck' ? 0x2f7be0 : kind === 'bike' ? colour ?? 0xd01f1a : kind === 'heli' ? 0xf0b90b : colour ?? 0xe9e6df; this.parts = build(kind, colour); scene.add(this.parts.root); this.lift = s.wheels.map(() => s.rest)
         const [x, y, z] = s.half, m = s.mass, i = (a: number, b: number) => m / 3 * (a * a + b * b) * 1.15
         this.body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y + 0.75, at.z).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)).setCcdEnabled(true).setCanSleep(false).setAngularDamping(0.6)
             .setAdditionalMassProperties(m, { x: 0, y: s.hub - 0.2, z: -0.05 }, kind === 'auto' ? { x: 230, y: 240, z: 110 } : kind === 'bike' ? { x: 75, y: 80, z: 50 } : { x: i(y + 0.3, z), y: i(x, z), z: i(x, y + 0.35) }, { x: 0, y: 0, z: 0, w: 1 }))
@@ -344,16 +350,17 @@ export class Vehicle {
     after() {
         this.track.save()
         const now = this.velocity(), fwd = this.point(0, 0, 1).sub(this.body.translation() as THREE.Vector3)
-        this.crash = Math.hypot(now.x - this.before.x, now.z - this.before.z); this.rest -= STEP
-        if (this.crash > 3 && this.rest <= 0) this.strike(new THREE.Vector3(this.before.x - now.x, 0, this.before.z - now.z).normalize(), this.crash)
+        const up = this.air ? now.y - this.before.y : 0; this.crash = Math.hypot(now.x - this.before.x, up, now.z - this.before.z); this.rest -= STEP
+        if (this.crash > 3 && this.rest <= 0) this.strike(new THREE.Vector3(this.before.x - now.x, -up, this.before.z - now.z).normalize(), this.crash)
         this.speed = now.dot(fwd); this.spin += this.speed / this.spec.radius * STEP
         if (this.kind === 'bike') this.tilt = damp(this.tilt, clamp(-Math.atan(this.speed * this.body.angvel().y / 14), -0.75, 0.75), 8, STEP)
         const len = (i: number) => this.sim.wheelSuspensionLength(i) ?? this.spec.rest
         this.lift = this.kind === 'auto' ? [len(0), len(1), (len(2) + len(3)) / 2] : this.kind === 'bike' ? [(len(0) + len(1)) / 2, (len(2) + len(3)) / 2] : [len(0), len(1), len(2), len(3)]
     }
 
-    park(at: THREE.Vector3, yaw: number) {
-        this.mend()
+    park(at: THREE.Vector3, yaw: number) { this.mend(); this.shift(at, yaw) }
+    /** Puts it somewhere else as it is, dents and all. */
+    shift(at: THREE.Vector3, yaw: number) {
         const none = { x: 0, y: 0, z: 0 }; this.body.setTranslation({ x: at.x, y: at.y + this.rideHeight() + 0.1, z: at.z }, true); this.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), true); this.body.setLinvel(none, true); this.body.setAngvel(none, true); this.track.save(); this.track.save(); this.crash = 0; this.before.set(0, 0, 0); this.steer = 0
     }
     rideHeight() { const s = this.spec; return s.radius + s.rest - s.hub - 0.1 }
@@ -364,15 +371,25 @@ export class Vehicle {
     /** Something hard on that side: a dent, and harm. way: from the middle of the vehicle to what it hit. */
     strike(way: THREE.Vector3, hard: number) {
         if (this.tough) return
-        this.rest = 0.15; const inv = new THREE.Quaternion().copy(this.body.rotation() as THREE.Quaternion).invert(), d = way.clone().applyQuaternion(inv).setY(0).normalize(), [hx, hy, hz] = this.spec.half
-        const k = Math.min(hx / Math.max(1e-3, Math.abs(d.x)), hz / Math.max(1e-3, Math.abs(d.z))), at = d.clone().multiplyScalar(k); if (Math.abs(d.z) > 0.7) at.x = clamp(at.x + (Math.random() - 0.5) * hx, -hx, hx); else at.z = clamp(at.z + (Math.random() - 0.5) * hz * 0.8, -hz, hz); at.y = hy * 0.3
+        this.rest = 0.15; const inv = new THREE.Quaternion().copy(this.body.rotation() as THREE.Quaternion).invert(), d = way.clone().applyQuaternion(inv), [hx, hy, hz] = this.spec.half; if (!this.air) d.y = 0; d.normalize(); const steep = Math.abs(d.y) > 0.75 // onto its belly, or its roof
+        const k = steep ? Math.min(hx, hz) * 0.4 : Math.min(hx / Math.max(1e-3, Math.abs(d.x)), hz / Math.max(1e-3, Math.abs(d.z))), at = d.clone().multiplyScalar(k); if (Math.abs(d.z) > 0.7) at.x = clamp(at.x + (Math.random() - 0.5) * hx, -hx, hx); else at.z = clamp(at.z + (Math.random() - 0.5) * hz * 0.8, -hz, hz); at.y = steep ? Math.sign(d.y) * hy : hy * 0.3; if (steep) { at.x = (Math.random() - 0.5) * hx; at.z = (Math.random() - 0.5) * hz * 1.4 }
         const was = this.harm; this.harm = Math.min(1, this.harm + (hard - 1.5) / (big(this.kind) ? 60 : 38)); if (this.harm >= 0.8 && was < 0.8) { this.fire = 14; this.scorch() }
         this.dent(at, d.clone().negate(), Math.min(0.55, hard * 0.036), Math.min(1.7, 0.75 + hard * 0.045) * (big(this.kind) ? 1.4 : 1))
-        const glassy = this.parts.panes.visible && hard > 7; if (glassy) this.parts.panes.visible = false; this.hit = { at: this.point(at.x, at.y, at.z), way: way.clone().negate(), hard, glass: glassy }
+        const glassy = this.parts.panes.visible && !this.holed && hard > 7; if (glassy) { if (this.air) this.shatter(); else this.parts.panes.visible = false } this.hit = { at: this.point(at.x, at.y, at.z), way: way.clone().negate(), hard, glass: glassy }
     }
     private own() {
         if (this.whole) return; this.whole = this.parts.soft.map((o) => o.geometry); const fine = new TessellateModifier(big(this.kind) ? 0.5 : 0.22, 6)
         for (const o of this.parts.soft) { const g = fine.modify(o.geometry); g.userData.from = (g.getAttribute('position').array as Float32Array).slice(); o.geometry = g }
+    }
+    /** The glass breaks in places; the rest stays in its frame. */
+    private shatter() {
+        this.own(); this.holed = true; const p = this.parts.panes.geometry.getAttribute('position') as THREE.BufferAttribute, from = this.parts.panes.geometry.userData.from as Float32Array
+        for (let i = 0; i < p.count; i += 3) {
+            const x = (from[i * 3] + from[i * 3 + 3] + from[i * 3 + 6]) / 3, y = (from[i * 3 + 1] + from[i * 3 + 4] + from[i * 3 + 7]) / 3, z = (from[i * 3 + 2] + from[i * 3 + 5] + from[i * 3 + 8]) / 3
+            if (Math.sin(x * 5.1 + y * 3.3 + 1) + Math.sin(z * 4.7 - y * 6.1) + (Math.random() - 0.5) * 0.7 < 0.1) continue
+            for (let j = 1; j < 3; j++) { p.setXYZ(i + j, p.getX(i), p.getY(i), p.getZ(i)); for (let c = 0; c < 3; c++) from[(i + j) * 3 + c] = from[i * 3 + c] }
+        }
+        p.needsUpdate = true
     }
     /** Pushes the sheet metal in around a point. */
     private dent(at: THREE.Vector3, way: THREE.Vector3, deep: number, wide: number) {
@@ -383,7 +400,7 @@ export class Vehicle {
                 for (let j = i * 3; j < i * 3 + 9; j += 3) {
                     const x = from[j], y = from[j + 1], z = from[j + 2], d = Math.hypot(x - at.x, (y - at.y) * 0.7, z - at.z) / wide; if (d >= 1) continue
                     const w = (1 - d * d) ** 1.5, crease = Math.sin(x * 7.5 + y * 3 + 0.6) * Math.sin(z * 8 - y * 4), f = deep * w * (1 + crease * 0.3), all = (k: number, by: number) => { a[k] = clamp(a[k] + by, from[k] - 0.5, from[k] + 0.5) } // the same corner always moves the same way, so nothing tears
-                    all(j, way.x * f + crease * deep * w * 0.08); all(j + 1, (crease * 0.16 + (y > at.y ? 0.1 : 0)) * deep * w); all(j + 2, way.z * f); moved = true
+                    all(j, way.x * f + crease * deep * w * 0.08); all(j + 1, way.y * f + (crease * 0.16 + (y > at.y ? 0.1 : 0)) * deep * w); all(j + 2, way.z * f); moved = true
                 }
                 if (moved) { A.fromArray(a, i * 3); B.fromArray(a, i * 3 + 3); C.fromArray(a, i * 3 + 6); B.sub(A); C.sub(A); B.cross(C).normalize(); if (B.lengthSq() > 0.5) for (let k = 0; k < 3; k++) n.setXYZ(i + k, B.x, B.y, B.z) }
             }
@@ -395,7 +412,7 @@ export class Vehicle {
     /** Blown up: what is left is black, and jumps. */
     boom() { this.fire = 0; this.harm = 1; this.scorch(true); this.parts.panes.visible = false; const m = this.spec.mass; this.body.applyImpulse({ x: 0, y: m * 6.5, z: 0 }, true); this.body.applyTorqueImpulse({ x: m * (Math.random() - 0.5) * 2, y: 0, z: m * (Math.random() - 0.5) * 2 }, true) }
     /** As good as new. */
-    mend() { this.harm = this.fire = 0; this.hit = null; this.parts.panes.visible = true; if (this.whole) { this.parts.soft.forEach((o, i) => { o.geometry.dispose(); o.geometry = this.whole![i] }); this.whole = null } }
+    mend() { this.harm = this.fire = 0; this.holed = false; this.hit = null; this.parts.panes.visible = true; if (this.whole) { this.parts.soft.forEach((o, i) => { o.geometry.dispose(); o.geometry = this.whole![i] }); this.whole = null } }
 
     /** Takes the vehicle out of the game, until back(). */
     stow() { this.body.setEnabled(false); this.parts.root.visible = false }

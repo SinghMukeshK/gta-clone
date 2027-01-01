@@ -69,9 +69,10 @@ export function buildCentral(scene: THREE.Object3D, world: RAPIER.World, data: C
     const panes = new THREE.MeshStandardMaterial({ color: 0x48707f, roughness: 0.18, metalness: 0.35, emissive: 0xffdf9f, emissiveIntensity: 0 }), lamps = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff0cf, emissiveIntensity: 0.5 })
     for (const [list, m, cast] of [[P, painted, true], [glass, panes, false], [lights, lamps, false]] as const) { const o = new THREE.Mesh(join(list), m); o.castShadow = cast; o.receiveShadow = true; all.add(o) }
     bridge(scene, world, data)
-    const walks = [[[-29, 11], [29, 11]], [[-34, 21.2], [34, 21.2]], [[-6, 9.8], [-7, 20]], [[8, 20], [6, 9.8]], [[-30, 12.5], [-half - 4, 11], [-half - 4.6, 10]]].map((w) => w.map(([x, z]) => at(x, z, 0.02)))
+    const walks = [[[-29, 9.9], [29, 9.9]], [[-34, 21.2], [34, 21.2]], [[-6, 9.8], [-7, 20]], [[5, 20], [5, 9.8]], [[-30, 12.5], [-half - 4, 11], [-half - 4.6, 10]]].map((w) => w.map(([x, z]) => at(x, z, 0.02)))
     const bays = [-27, -19.5, -12].map((x) => ({ at: at(x, 13.6).setY(0), yaw: yaw + Math.PI / 2 }))
-    return { middle: at(0, 12), walks, bays, night(k: number) { panes.emissiveIntensity = k * 0.75; lamps.emissiveIntensity = 0.45 + k * 2.4; for (const m of [big, small, ...boards, clock]) m.emissiveIntensity = 0.1 + k * 0.75 }, time(h: number) { minutes.rotation.z = -(h % 1) * Math.PI * 2; hours.rotation.z = -(h % 12) / 12 * Math.PI * 2 } }
+    const buses = [[9, 0xb3231d], [17.5, 0x1d5fb0], [24.5, 0x1f8a4c]].map(([x, colour]) => ({ kind: 'bus' as const, at: at(x, 15.4), yaw, colour })) // between the trees, looking at the road
+    return { middle: at(0, 12), walks, bays, buses, night(k: number) { panes.emissiveIntensity = k * 0.75; lamps.emissiveIntensity = 0.45 + k * 2.4; for (const m of [big, small, ...boards, clock]) m.emissiveIntensity = 0.1 + k * 0.75 }, time(h: number) { minutes.rotation.z = -(h % 1) * Math.PI * 2; hours.rotation.z = -(h % 12) / 12 * Math.PI * 2 } }
 }
 
 /** Over the local lines, from one platform to the other, with stairs at both ends. */

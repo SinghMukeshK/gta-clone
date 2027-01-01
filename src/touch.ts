@@ -42,7 +42,7 @@ export class Touch {
     letGo() { for (const id of [...this.held.keys()]) this.lift(id); if (this.thumb) this.lift(this.thumb.id); this.eye = null }
 
     /** Which buttons there are. use: what the button for getting in, out or talking says; empty: not now. */
-    show(mode: 'foot' | 'drive' | 'fly', use: string) {
+    show(mode: 'foot' | 'drive' | 'train' | 'fly', use: string) {
         if (this.root.dataset.mode !== mode) { this.letGoButtons(); this.root.dataset.mode = mode }
         const b = this.root.querySelector<HTMLElement>('[data-key=KeyE]')!; if (b.textContent !== use) b.textContent = use; b.hidden = !use
     }

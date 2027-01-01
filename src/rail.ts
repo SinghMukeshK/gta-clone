@@ -7,7 +7,8 @@ import type { Game } from './game.ts'
 import type { Person } from './person.ts'
 import type { Thing } from './traffic.ts'
 
-const COACHES = 8, PITCH = 20.4, LONG = COACHES * PITCH, TOP = 17, GAIN = 0.9, WAIT = 24, TICK = 0.1, RAIL = 0.24, GROUND = 0.14
+const COACHES = 8, PITCH = 20.4, LONG = COACHES * PITCH, TOP = 17, GAIN = 0.9, WAIT = 24, TICK = 0.1, GROUND = 0.14
+export const RAIL = 0.24 // the top of the rails
 export const DECK = 0.86 // how high a platform is
 const UP = new THREE.Vector3(0, 1, 0), HINDI: Record<string, string> = { Churchgate: 'चर्चगेट', 'Marine Lines': 'मरीन लाइन्स', 'Charni Road': 'चर्नी रोड', 'Grant Road': 'ग्रांट रोड', 'Mumbai Central': 'मुंबई सेंट्रल' }
 type Spot = { x: number; z: number; yaw: number }
