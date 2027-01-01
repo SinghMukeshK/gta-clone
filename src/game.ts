@@ -1,7 +1,8 @@
 import * as THREE from 'three'
-import { RAPIER, GRAVITY, STEP } from './physics.ts'
+import { RAPIER, GROUP, GRAVITY, STEP } from './physics.ts'
 import { Person, seated, type Look } from './person.ts'
 import { Vehicle, type Kind, type Order } from './vehicle.ts'
+import { MODES, type Mode, type Rules } from './modes.ts'
 import { Aircraft, type Bounds } from './aircraft.ts'
 import { Traffic, type Net, type Thing } from './traffic.ts'
 import { Cow } from './cow.ts'
@@ -12,6 +13,8 @@ import type { Burst } from './effects.ts'
 import type { Noise } from './sound.ts'
 import type { Prop } from './props.ts'
 import type { Rail } from './rail.ts'
+import { CAST, type Who } from './looks.ts'
+import type { Express } from './express.ts'
 
 /** x: right, z: forwards, as the camera sees it. The others are true for the step in which the key went down. */
 export type Input = { x: number; z: number; yaw: number; run: boolean; drift: boolean; jump: boolean; punch: boolean; use: boolean; flop: boolean; horn: boolean; /** up 1, down -1: for flying */ lift: number }
@@ -20,11 +23,14 @@ export const idle = (): Input => ({ x: 0, z: 0, yaw: 0, run: false, drift: false
 /** Where the game happens: the test block, or the city. */
 export type Route = { points: THREE.Vector3[]; loop: boolean; along: number }
 export type Place = {
-    start: THREE.Vector3; look: number; parked: { kind: Kind; at: THREE.Vector3; yaw: number }[]; props: Prop[]; carts: Prop[][]; crowd: number; cows: number
+    start: THREE.Vector3; look: number; parked: { kind: Kind; at: THREE.Vector3; yaw: number }[]; props: Prop[]; carts: Prop[][]; /** those with a place of their own: in the garage of the villa, and the buses at the station */ fleet?: { kind: Kind; at: THREE.Vector3; yaw: number; colour: number }[]; crowd: number; cows: number
     /** The streets to drive on; without them there is no traffic. */
     net?: Net; ways?: Ways; named?: { name: string; at: THREE.Vector3 }[]
+    /** The villa: its rooms, and what moves in them. */
+    home?: { room(p: THREE.Vector3): string; under(p: THREE.Vector3): boolean; live(feet: THREE.Vector3, body: THREE.Mesh, dt: number): void }
     /** The local trains. */
     rail?: Rail
+    /** the long-distance trains at the station, for the map */ express?: { trains: Express[]; at(p: { x: number; z: number }): Express | null; draw(): void; places(): number[][] }
     /** Where helicopter and plane stand, and how far they may fly. */
     pads?: { kind: 'heli' | 'plane'; at: THREE.Vector3; yaw: number }[]; area?: Bounds
     /** Street lamps in the way of this vehicle break; gives back where. fallen: those lying about. */
@@ -33,6 +39,10 @@ export type Place = {
     spot(near: THREE.Vector3, from: number, to: number): { at: THREE.Vector3; yaw: number } | null
     /** A footpath to walk on, not far from here. */
     route(near: THREE.Vector3, close: boolean): Route | null
+    /** Where somebody can stand at this point of the map, or close to it; null for the sea and beyond the city. */
+    land?(at: { x: number; z: number }): THREE.Vector3 | null
+    /** Whether a house stands at this point. */
+    built?(x: number, z: number): boolean
     /** Called every step with where the player is. all: load everything near at once. */
     update(at: THREE.Vector3, all?: boolean): void
     /** Brings parked vehicles and carts left far behind to the streets around the player. */
@@ -48,8 +58,6 @@ const LOOKS: Look[] = [
     { skin: 0x8a5a38, shirt: 0x7a3f8f, trousers: 0x27324a, hair: 0x15110f, beard: 0.6, long: true }, { skin: 0x8f5f3e, shirt: 0xe8d3a0, trousers: 0x2456a0, hair: 0x15110f, saree: true, trim: 0xe9e6df }, { skin: 0x7d5233, shirt: 0xa9743b, trousers: 0x4a4038, hair: 0x15110f, moustache: true, kurta: true },
 ]
 const DRIVERS = LOOKS.filter((l) => !l.saree && !l.jacket)
-/** The player. */
-const HERO: Look = { skin: 0xb98562, hair: 0x17110d, jacket: 0x5f2430, collar: 0xa9aeaa, shirt: 0xf4f6f6, trousers: 0xc4b7a4, shoes: 0x541a24, beard: 0.75 }
 const V = () => new THREE.Vector3()
 
 export class Game {
@@ -57,10 +65,21 @@ export class Game {
     props: Prop[]; place: Place; me: Person; cars: Vehicle[]; car: Vehicle; walkers: Walker[] = []; cows: Cow[] = []; traffic: Traffic | null = null; police: Police | null = null; jobs: Jobs | null = null
     aircraft: Aircraft[] = []; notice = '' // notice: something to tell the player
     money = 0; changed = false // changed: there is something to save
+    /** What came in and went out, newest first. */
+    book: { what: string; sum: number }[] = []
+    /** Money that comes in, or goes out when it is less than nothing. */
+    paid(sum: number, what: string) { this.changed = true; if (!sum) return; this.money += sum; this.book.unshift({ what, sum }); this.book.length = Math.min(this.book.length, 30) }
     noises: { what: Noise; at: THREE.Vector3; loud: number; high?: number }[] = [] // since the last picture
     bursts: Burst[] = [] // since the last picture: what broke
+    mode: Mode = 'missions'
     perks = new Set<string>() // cheat codes that are on
     private mending = 0; private scene: THREE.Object3D; private ordered = new Map<Kind, Vehicle>(); private heads = false
+    /** Who the player is. */
+    who: Who = 'dev'
+    become(who: Who) { if (who === this.who) return; this.who = who; this.me.wear(CAST[who].look) }
+    readonly fleet: Vehicle[] = []
+    /** The express train the player drives; driving is false meanwhile. */
+    train: Express | null = null
     driving = false; time = 0
     private hitAt = -9; private tipped = 0; private safe = new THREE.Vector3(); shake = 0; freeze = 0 // for the camera, and the short stop when a punch lands
     private paces = 0; private hopLeft = 0; private jumpAsked = 0
@@ -69,7 +88,7 @@ export class Game {
         this.world.timestep = STEP; this.scene = scene
         const place = this.place = build(scene, this.world); this.props = place.props
         this.cars = place.parked.map((a) => new Vehicle(scene, this.world, a.kind, a.at, a.yaw)); this.car = this.cars[0]
-        this.me = new Person(scene, this.world, HERO, place.start, true); this.me.yaw = place.look
+        this.me = new Person(scene, this.world, CAST.dev.look, place.start, true); this.me.yaw = place.look
         this.safe.copy(place.start); this.world.step(); place.update(place.start, true); this.world.step()
         for (let i = 0; i < place.crowd; i++) {
             const who = new Person(scene, this.world, LOOKS[i % LOOKS.length], place.start), w: Walker = { who, points: [], loop: false, next: 0, way: 1, pace: 1.2 + ((i * 37) % 100) / 140, aside: 1.2, scared: 0, stuck: 0, hits: 0, hitAt: 0 }
@@ -85,7 +104,31 @@ export class Game {
         }
         if (place.ways) { this.police = new Police(scene, this); this.jobs = new Jobs(scene, this) }
         for (const p of place.pads || []) { const v = new Aircraft(scene, this.world, p.kind, p.at, p.yaw, place.area!); v.park(p.at, p.yaw); this.aircraft.push(v); this.cars.push(v) }
+        for (const f of place.fleet || []) { const v = new Vehicle(scene, this.world, f.kind, f.at, f.yaw, f.colour); v.base = { at: f.at, yaw: f.yaw }; v.stow(); this.fleet.push(v) } this.keep(place.start)
         for (const a of this.cars) a.track.save()
+    }
+    /** Those with a place of their own stand there when the player is near, and are put away when nobody is. */
+    private keep(here: THREE.Vector3) {
+        const far = (p: { x: number; z: number }) => Math.hypot(p.x - here.x, p.z - here.z)
+        for (const v of this.fleet) {
+            v.parts.light.visible = this.driving && v === this.car // parked at home they do not light up the walls
+            if (this.driving && v === this.car || v.driver || v.role) continue; const { at, yaw } = v.base!, i = this.cars.indexOf(v), p = v.body.translation()
+            if (i >= 0) { if ((far(p) > 185 || p.y < -2) && far(at) > 60) { v.stow(); this.cars.splice(i, 1) } continue }
+            if (far(at) < 150 && !this.cars.some((o) => o.gap(at) < v.spec.half[0] + 0.1)) { v.back(); v.park(at, yaw); this.cars.push(v) }
+        }
+    }
+    get rules(): Rules { return MODES[this.mode] }
+    /** Another way to play: a job in progress is put back, to be started again later. */
+    setMode(mode: Mode) { if (mode === this.mode) return; this.mode = mode; this.jobs?.drop(); if (!this.rules.police) this.police?.clear() }
+    /** At the wheel of one of these at once; false when there is no room for it. */
+    startIn(kind: Order) {
+        const { me, place } = this; if (this.driving && this.car.kind === kind) return true; this.alight(place.start.clone())
+        if (this.flying) { const v = this.flying, down = place.land?.(v.body.translation()) || place.start; v.goHome(); this.driving = false; me.root.scale.setScalar(1); me.stepOut(down.clone(), me.yaw) }
+        else if (this.driving) { const v = this.car; v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.driving = false; me.root.scale.setScalar(1); me.stepOut(me.freeSpot(v.point(v.spec.door, 0, v.spec.seat[2])), v.yaw()) }
+        else if (me.state !== 'up') { const at = me.centre().clone(); me.stow(); me.back(at) }
+        place.update(this.below(), true); this.world.step()
+        if (!this.deliver(kind)) { me.place(place.start); place.update(place.start, true); this.world.step(); if (!this.deliver(kind)) return false } // no kerb here: from the taxi stand
+        this.car = kind === 'heli' ? this.aircraft.find((a) => a.kind === 'heli')! : this.ordered.get(kind)!; this.driving = true; this.tipped = 0; me.ride(); this.seat(); place.update(this.below(), true); this.safe.copy(me.centre()); return true
     }
     /** The player's aircraft, while flying it. */
     get flying() { return this.driving && this.car instanceof Aircraft ? this.car : null }
@@ -136,19 +179,21 @@ export class Game {
         const { me } = this, here = me.centre()
         this.place.update(here); if (Math.round(this.time / STEP) % 30 === 0) { const flat = this.below(); this.moveOn(flat); for (const w of this.walkers) if (w.who.state === 'up' && !w.loop && w.who.pos.distanceTo(flat) > 115) this.sendOff(w) }
         if (input.use) this.use()
-        for (const a of this.cars) { const own = this.driving && a === this.car; a.tough = own && this.perks.has('TANK'); a.boost = own && this.perks.has('FAST') ? 1.6 : 1; if (!own && !a.role) a.siren = false }
+        for (const a of this.cars) { const own = this.driving && a === this.car; a.tough = !this.rules.damage || own && this.perks.has('TANK'); a.boost = own && this.perks.has('FAST') ? 1.6 : 1; if (!own && !a.role) a.siren = false }
         for (const a of this.cars) if (!(this.driving && a === this.car) && !this.traffic?.drives(a)) a.drive(0, 0, false, 1)
         this.traffic?.step(this.things())
         for (const c of this.cows) if (c.step(me.centre()) && me.state === 'up') { const d = me.pos.clone().sub(c.pos()).setY(0).normalize(); me.knock(d.multiplyScalar(6.5).setY(4)); this.shake = 0.8; this.noise('thud', me.centre()) }
         const auto = this.car
         if (input.horn && this.driving) { if (auto.parts.flash) auto.siren = !auto.siren; else this.beep(auto); for (const w of this.walkers) { const d = w.who.pos.clone().sub(auto.body.translation() as THREE.Vector3), f = auto.velocity().setY(0); if (d.length() < 14 && d.normalize().dot(f.normalize()) > 0.6) w.scared = Math.max(w.scared, 0.8) } }
-        if (this.flying) this.flying.fly(input.z, -input.x, input.lift); else if (this.driving) auto.drive(input.z, -input.x, input.drift); else this.onFoot(input)
+        if (this.train) { const t = this.train; t.drive(input.z); this.ride(); if (t.say) { this.notice = t.say; t.say = '' } if (input.horn) this.noise('train', me.centre(), 5); for (const { who } of this.folk()) if (t.hits(who)) this.noise('thud', who.centre(), 1.2) }
+        else if (this.flying) this.flying.fly(input.z, -input.x, input.lift); else if (this.driving) auto.drive(input.z, -input.x, input.drift); else this.onFoot(input)
         for (const w of this.walkers) this.stroll(w)
         this.police?.step(); this.jobs?.step()
         this.wreck(); this.place.rail?.step(this)
         this.world.step()
         for (const f of this.place.fallen || []) f.track.save()
         for (const a of this.cars) a.after(); me.after(); for (const w of this.folk()) w.who.after(); if (this.jobs) for (const p of this.jobs.people()) p.after(); for (const p of this.props) p.track.save(); for (const c of this.cows) c.track.save()
+        for (const v of this.aircraft) if (v.crash > 4 && v.fresh) this.airCrash(v)
         this.damage()
         for (const a of this.cars) if (a.crash > 2) this.noise('crash', a.point(0, 0, 1), Math.min(1.3, a.crash / 8))
         if (this.driving) {
@@ -160,10 +205,31 @@ export class Game {
         }
         for (const a of this.cars) if (a.body.linvel().x ** 2 + a.body.linvel().z ** 2 > 0.3) this.runOver(a)
         if (me.landing > 6) { this.shake = Math.max(this.shake, 0.25); me.landing = 0 }
-        const p = me.centre(); if (p.y < -3) this.rescue(); else if (p.y > -0.2 && (this.driving ? auto.up() > 0.8 : me.state === 'up' && me.grounded)) this.safe.copy(p)
+        const p = me.centre(); if (p.y < -3 || this.flying && this.flying.wet > 2.5) this.rescue(); else if (p.y > -0.2 && (this.driving ? auto.up() > 0.8 : me.state === 'up' && me.grounded)) this.safe.copy(p)
     }
 
     burst(what: Burst['what'], at: THREE.Vector3, way: THREE.Vector3, hard = 5, colour?: number) { if (this.bursts.length < 40) this.bursts.push({ what, at: at.clone(), way: way.clone(), hard, colour }) }
+
+    /** An aircraft hit something: that gets its share. */
+    private airCrash(v: Aircraft) {
+        const way = v.was.clone(), hard = Math.max(v.crash, v.shock * 0.85), mid = V().copy(v.body.translation() as THREE.Vector3), own = this.driving && this.car === v; if (way.lengthSq() < 1) return; way.normalize(); v.fresh = false; const real = this.rules.damage
+        if (own && v.broken) this.notice = 'It will not fly any more. E to get out once it lies still'
+        // the wall, the tree or the ground in front of it
+        const side = V().set(way.z, 0, -way.x); let met = false
+        for (const o of [0, 1, -1, v.spec.cabin.half[0], -v.spec.cabin.half[0]]) {
+            const from = mid.clone().addScaledVector(side, o).addScaledVector(way, -1), h = this.world.castRayAndGetNormal(new RAPIER.Ray(from, way), v.spec.half[2] + 4, true, undefined, GROUP.onlyWorld); if (!h || h.timeOfImpact <= 0) continue
+            const n = V().copy(h.normal as THREE.Vector3), at = from.addScaledVector(way, h.timeOfImpact), flat = Math.abs(n.y) > 0.6, house = !flat && !!this.place.built?.(at.x - n.x * 0.5, at.z - n.z * 0.5)
+            met = true; if (real) this.burst(house || flat && hard > 9 ? 'wall' : flat ? 'crash' : 'tree', at, n, hard); break
+        }
+        for (const o of this.cars) {
+            if (o === v || !o.body.isEnabled() || Math.abs(o.body.translation().y - mid.y) > 3 || !(v.touches(o) || o.gap(mid) < v.spec.half[2] * 0.6)) continue
+            const away = V().copy(o.body.translation() as THREE.Vector3).sub(mid).setY(0).normalize().add(way.clone().setY(0)).normalize(), m = o.spec.mass, k = met ? 0.12 : 0.3
+            if (o.driver && !o.role && hard > 7) this.pullOut(o, 0); o.strike(away.clone().negate(), Math.min(20, hard * 0.8)); o.body.applyImpulse(away.multiplyScalar(m * Math.min(8, hard * k)).setY(m * Math.min(3.5, hard * 0.16)), true); o.body.applyTorqueImpulse({ x: m * (Math.random() - 0.5), y: m * (Math.random() - 0.5) * 2, z: m * (Math.random() - 0.5) }, true)
+        }
+        for (const { who } of this.folk()) { const d = who.centre().clone().sub(mid); if (who.state === 'up' && Math.abs(d.y) < 3 && d.setY(0).length() < 4) who.knock(d.normalize().multiplyScalar(4 + hard * 0.2).setY(3)) }
+        for (const w of this.walkers) if (w.who.pos.distanceTo(mid) < 35) w.scared = 6
+        if (own) this.shake = Math.max(this.shake, Math.min(1.2, hard / 14))
+    }
 
     /** Before the step: lamps and fruit carts that a fast vehicle is about to hit give way instead of stopping it dead. */
     private wreck() {
@@ -195,9 +261,32 @@ export class Game {
         for (const o of this.cars) if (o !== v) { const d = V().copy(o.body.translation() as THREE.Vector3).sub(at).setY(0), len = d.length(); if (len < 6.5) { o.strike(d.clone().negate().normalize(), 5); o.body.applyImpulse(d.normalize().multiplyScalar(o.spec.mass * 2.5), true) } }
     }
 
+    /** Straight to a point of the map: on foot, in the same vehicle on the nearest street, or in the air above it. False where nobody can be. */
+    goTo(to: { x: number; z: number }) {
+        const { me, place, traffic: t } = this, from = this.below(), at = place.land?.(to); if (!at) { place.update(from, true); return false }
+        this.alight(at.clone())
+        if (this.flying?.broken) { const v = this.flying; v.leave(); this.driving = false; me.root.scale.setScalar(1); me.stepOut(at.clone(), me.yaw) } // the wreck stays behind
+        const own = this.driving ? this.car : null, air = this.flying, far = at.distanceTo(from) > 150
+        if (air) { const p = air.body.translation(); air.body.setTranslation({ x: at.x, y: Math.max(p.y, 75), z: at.z }, true); air.track.save(); air.track.save(); this.seat() }
+        else if (own) {
+            const taken = (p: THREE.Vector3, v: Vehicle) => v !== own && Math.abs(v.body.translation().y - p.y) < 4 && v.gap(p) < own.spec.half[2] + 0.8
+            const stops = [0, 8, -8, 16, -16, 26, -26].map((d) => { const s = place.ways!.stop('', at); return d ? place.ways!.stop('', s.road.clone().add(V().set(Math.sin(s.yaw) * d, 0, Math.cos(s.yaw) * d))) : s })
+            const s = stops.find((s) => !this.cars.some((v) => taken(s.road, v)) && !place.carts.some((c) => c[0].mesh.visible && c[0].track.p1.distanceTo(s.road) < own.spec.half[2] + 1.5)) || stops[0]
+            for (const v of this.cars) if (v.driver && !v.role && taken(s.road, v)) t?.send(v, s.road, 60, 170, this.things())
+            const { harm, fire } = own; own.body.setLinvel({ x: 0, y: 0, z: 0 }, true); own.shift(s.road, s.yaw); own.harm = harm; own.fire = fire; this.seat()
+        } else { if (me.state !== 'up') { me.stow(); me.back(at) } me.place(at); me.vel.set(0, 0, 0) }
+        const here = this.below(); place.update(here, true); this.world.step(); this.safe.copy(this.me.centre()); this.tipped = 0
+        if (far) { // the streets there are busy at once
+            this.moveOn(here); for (const w of this.walkers) if (w.who.state === 'up') this.sendOff(w, true)
+            if (t) for (const v of this.cars) if (v.driver && !v.role && v !== this.car) t.send(v, here, 14, 175, this.things())
+        }
+        return true
+    }
+
     /** Off the map or in the sea: back to the nearest street, in the same vehicle. */
     private rescue() {
         const { me, place, safe } = this, k = place.ways?.stop('', safe); place.update(safe, true)
+        if (this.flying?.broken) { const v = this.flying, at = k ? k.kerb : safe.clone().setY(0.2); v.goHome(); this.driving = false; me.root.scale.setScalar(1); me.stepOut(at.clone(), k ? k.yaw : 0); this.notice = `The sea has the ${v.spec.name}. Another one stands on the promenade`; return }
         this.flying?.leave(); if (this.driving) { this.car.park(k ? k.road : safe.clone().setY(0), k ? k.yaw : this.car.yaw()); this.seat(); return }
         if (me.state === 'down') { me.stow(); me.back(safe) } me.place(k ? k.kerb : safe.clone().setY(0.2)); me.vel.set(0, 0, 0)
     }
@@ -253,8 +342,9 @@ export class Game {
     /** Brings what was left far behind to the streets around the player. */
     private moveOn(here: THREE.Vector3) {
         const { traffic: t, place } = this, driven = this.driving ? this.car : null, far = (v: Vehicle) => Math.hypot(v.body.translation().x - here.x, v.body.translation().z - here.z)
-        place.moveOn(here, this.cars.filter((v) => v !== driven && !v.driver && !v.role && !v.lost && !(v instanceof Aircraft)))
-        for (const v of this.aircraft) if (v !== driven && (far(v) > 260 && Math.hypot(v.home.at.x - here.x, v.home.at.z - here.z) > 60 || v.body.translation().y < -2) && far(v) > 1) v.goHome() // so that it can always be found again
+        for (const t of place.express?.trains || []) if (t !== this.train && t.away && t.beside(here) > 250 && Math.hypot(t.coaches[0].x - here.x, t.coaches[0].z - here.z) > 400) t.goHome()
+        this.keep(here); place.moveOn(here, this.cars.filter((v) => !v.base && v !== driven && !v.driver && !v.role && !v.lost && !(v instanceof Aircraft)))
+        for (const v of this.aircraft) if (v !== driven && (v.broken && v.fire <= 0 && far(v) > 90 || far(v) > 260 && Math.hypot(v.home.at.x - here.x, v.home.at.z - here.z) > 60 || v.body.translation().y < -2) && far(v) > 1) v.goHome() // so that it can always be found again
         for (const c of this.cows) if (c.pos().distanceTo(here) > 150) { const s = place.spot(here, 60, 130); if (s) c.place(s.at, s.yaw + Math.random() * 3) }
         if (Math.random() < 0.15 && this.cows.length) { const c = this.cows[Math.floor(Math.random() * this.cows.length)]; this.noise('moo', c.pos(), 0.6) }
         if (!t) return
@@ -265,24 +355,43 @@ export class Game {
     /** The vehicle close enough to get into: a parked one, or one that is hardly moving. */
     canRide() {
         if (this.me.state !== 'up') return null
-        const far = (v: Vehicle) => v.role ? 99 : v.gap(this.me.pos)
+        const far = (v: Vehicle) => v.role || v instanceof Aircraft && v.broken ? 99 : v.gap(this.me.pos)
         const best = this.cars.reduce((a, b) => far(b) < far(a) ? b : a); return far(best) < 1.5 && Math.abs(best.speed) < 3.5 ? best : null
     }
 
+    /** The express train beside the player, close enough to get in. */
+    canBoard() { return this.me.state === 'up' && !this.driving ? this.place.express?.at(this.me.pos) || null : null }
+    private board(t: Express) { for (const o of this.place.express!.trains) if (o !== t && o.away) o.goHome(); this.train = t; t.say = 'W to go, S to brake, H for the horn. Stop at a platform and press E to get out'; this.noise('door', this.me.centre()); this.me.ride(); this.ride() }
+    /** The driver goes where the cab goes. */
+    private ride() { const p = this.train!.tip(); this.me.root.position.set(p.x - Math.sin(p.yaw) * 2, 1.6, p.z - Math.cos(p.yaw) * 2); this.me.pos.copy(this.me.root.position); this.me.root.visible = false }
+    /** Out of the train, here; it goes back to the station when nobody is near. */
+    private alight(at: THREE.Vector3, yaw = this.me.yaw) { const t = this.train; if (!t) return; t.speed = 0; this.train = null; this.me.root.visible = true; this.me.stepOut(at, yaw) }
+
     private use() {
         const me = this.me
+        if (this.train) { const t = this.train; if (Math.abs(t.speed) > 0.3) { this.notice = 'Stop the train first'; return } const at = t.door(); if (!at) { this.notice = 'You can get out only at a platform'; return } this.alight(me.freeSpot(at.setY(at.y + 0.1)), t.tip().yaw); this.noise('door', at); return }
         if (this.jobs?.canTalk()) return this.jobs.begin()
         if (!this.driving) {
-            const v = this.canRide(); if (!v) return
+            const v = this.canRide(); if (!v) { const t = this.canBoard(); if (t) this.board(t); return }
             this.car = v; if (v.up() < 0.6) { v.setUpright(); return }
             if (v.driver) this.pullOut(v)
             this.driving = true; this.noise('door', me.centre()); me.ride(); this.seat(); return
         }
         const v = this.car
-        if (v instanceof Aircraft) { if (!v.landed) { this.notice = 'Land first'; return } if (Math.abs(v.speed) > 3) { this.notice = 'Slow down first'; return } v.leave() }
+        if (v instanceof Aircraft) { if (v.broken) { if (!v.landed) { this.notice = 'Hold on'; return } this.climbOut(v); return } if (!v.landed) { this.notice = 'Land first'; return } if (Math.abs(v.speed) > 3) { this.notice = 'Slow down first'; return } v.leave() }
         else if (Math.abs(v.speed) > 4.5 || v.up() < 0.5) return this.fallOut(v.velocity().add(v.point(Math.sign(v.spec.door), 0, 0).sub(v.body.translation() as THREE.Vector3).multiplyScalar(2.2)).setY(1.5))
         if (v.fire > 0) { v.fire = 13; this.notice = 'Run!' } // about four seconds
         this.driving = false; me.root.scale.setScalar(1); this.noise('door', me.centre()); me.stepOut(me.freeSpot(v.point(v.spec.door, 0, v.spec.seat[2])), v.yaw())
+    }
+
+    /** Out of a wreck, however it lies: beside it, on whatever is there. */
+    private climbOut(v: Aircraft) {
+        const { me } = this, mid = v.body.translation(), yaw = v.yaw(); if (v.fire > 0) { v.fire = 13; this.notice = 'Run!' } v.leave(); this.driving = false; me.root.scale.setScalar(1); this.noise('door', me.centre()); let at: THREE.Vector3 | null = null
+        for (const [d, a] of [[1.9, 1], [1.9, -1], [2.6, 1], [2.6, -1], [3.4, 2], [3.4, 0]] as const) { // both sides, then behind and in front
+            const x = mid.x + Math.sin(yaw + a * Math.PI / 2) * d, z = mid.z + Math.cos(yaw + a * Math.PI / 2) * d, hit = this.world.castRay(new RAPIER.Ray({ x, y: mid.y + 1.2, z }, { x: 0, y: -1, z: 0 }), 4, true, undefined, GROUP.onlyWorld); if (!hit || hit.timeOfImpact < 0.3) continue
+            const p = V().set(x, mid.y + 1.2 - hit.timeOfImpact + 0.05, z); if (!this.world.intersectionWithShape({ x, y: p.y + 0.95, z }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Capsule(0.5, 0.33), undefined, undefined, undefined, v.body)) { at = p; break }
+        }
+        me.stepOut(at || me.freeSpot(V().set(mid.x, mid.y + 1.2, mid.z)), yaw)
     }
 
     /** The driver lands on the road, and somebody from far away plays the part. */
@@ -360,18 +469,18 @@ export class Game {
     /** The police have the player: a fine, and out again at Azad Maidan. */
     caught() {
         const { me, place, police, jobs } = this, fine = Math.min(this.money, 50 + police!.stars * 100), k = place.ways!.stop('', place.named!.find((n) => n.name === 'Azad Maidan')!.at)
-        this.driving = false; me.stow(); me.root.scale.setScalar(1); me.back(k.kerb); me.yaw = k.yaw; place.update(k.kerb, true); police!.clear(); for (const v of this.aircraft) v.leave(); this.money -= fine; this.changed = true
+        this.alight(k.kerb); this.driving = false; me.stow(); me.root.scale.setScalar(1); me.back(k.kerb); me.yaw = k.yaw; place.update(k.kerb, true); police!.clear(); for (const v of this.aircraft) v.leave(); this.paid(-fine, 'Police: caught')
         jobs!.fail('The police caught you.'); jobs!.news = { title: 'Caught', text: fine ? `Fine ₹${fine}. Let out at Azad Maidan.` : 'Nothing in your pockets. Let out at Azad Maidan.', good: false }; this.noise('fail', me.centre())
     }
     /** Settles it with an officer on the spot. */
-    pay() { const p = this.police?.price() || 0; if (!p || this.money < p) return; this.money -= p; this.changed = true; this.police!.calm(); this.jobs!.news = { title: 'Settled', text: `Fine ₹${p}`, good: true }; this.noise('cash', this.me.centre()) }
+    pay() { const p = this.police?.price() || 0; if (!p || this.money < p) return; this.paid(-p, 'Police: fine settled'); this.police!.calm(); this.jobs!.news = { title: 'Settled', text: `Fine ₹${p}`, good: true }; this.noise('cash', this.me.centre()) }
     /** To the taxi stand, with a clean record. */
     toStand() { this.police?.clear(); if (this.me.state === 'down') { this.me.stow(); this.me.back(this.place.start) } this.reset() }
 
     /** Back to the start; things that were pushed about go back to their places. */
     reset() {
         const none = { x: 0, y: 0, z: 0 }, { me, place } = this
-        this.driving = false; me.root.scale.setScalar(1); if (me.state === 'riding') me.stepOut(place.start.clone(), place.look); if (me.state === 'up') { me.place(place.start); me.vel.set(0, 0, 0) }
+        this.alight(place.start.clone()); this.driving = false; me.root.scale.setScalar(1); if (me.state === 'riding') me.stepOut(place.start.clone(), place.look); if (me.state === 'up') { me.place(place.start); me.vel.set(0, 0, 0) }
         place.update(place.start, true)
         for (const v of this.aircraft) v.goHome()
         const first = this.cars[0], spot = place.parked[0]; if (!first.driver) first.park(spot.at, spot.yaw)
@@ -379,7 +488,7 @@ export class Game {
     }
 
     draw(a: number, dt: number) {
-        this.place.rail?.draw(this.me.centre())
+        this.place.rail?.draw(this.me.centre()); this.place.express?.draw()
         if (this.heads !== this.perks.has('HEAD') || this.heads) { this.heads = this.perks.has('HEAD'); for (const p of [this.me, ...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) p.joint.head.scale.setScalar(this.heads ? 2.4 : 1) }
         for (const o of this.cars) o.draw(a); this.me.astride = this.car.kind === 'bike'; this.me.draw(a, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
         if (this.driving) { this.me.root.scale.setScalar(this.car.spec.size); this.me.root.position.copy(this.car.parts.root.position).add(new THREE.Vector3(...this.car.spec.seat).applyQuaternion(this.car.parts.root.quaternion)); this.me.root.quaternion.copy(this.car.parts.root.quaternion) }

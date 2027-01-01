@@ -1,0 +1,34 @@
+import { MODES, isMode, type Mode } from './modes.ts'
+import { SPEC, type Order } from './vehicle.ts'
+import { isWho, type Who } from './looks.ts'
+
+export const MORNING = 11 // when the first day begins
+/** What is kept in the browser. car: the one picked last for driving. */
+export type Save = { money: number; done: number; day: number; hour: number; mode: Mode; car: Order; who: Who; /** what came in and went out, newest first */ book: { what: string; sum: number }[] }
+export const blank = (): Save => ({ money: 0, done: 0, day: 1, hour: MORNING, mode: 'missions', car: 'taxi', who: 'dev', book: [] })
+
+/** Reads what was kept; anything missing or broken becomes as new, the rest stays. Older ones have only money and done. jobs: how many there are. */
+export function read(text: string | null, jobs: number): Save | null {
+    let s: Record<string, unknown>; try { s = JSON.parse(text || '{}') } catch { return null }
+    if (!s || typeof s !== 'object' || Array.isArray(s) || !Object.keys(s).length) return null
+    const o = blank(), whole = (v: unknown, from: number, to: number, or: number) => typeof v === 'number' && Number.isFinite(v) ? Math.min(to, Math.max(from, Math.round(v))) : or
+    o.money = whole(s.money, 0, 1e12, 0); o.done = whole(s.done, 0, jobs, 0); o.day = whole(s.day, 1, 1e6, 1)
+    if (typeof s.hour === 'number' && s.hour >= 0 && s.hour < 24) o.hour = s.hour
+    if (isMode(s.mode)) o.mode = s.mode; if (typeof s.car === 'string' && Object.hasOwn(SPEC, s.car) && !['car', 'jeep', 'plane', 'heli'].includes(s.car)) o.car = s.car as Order
+    if (isWho(s.who)) o.who = s.who
+    if (Array.isArray(s.book)) o.book = s.book.filter((e) => e && typeof e.what === 'string' && Number.isFinite(e.sum)).slice(0, 30).map((e) => ({ what: e.what.slice(0, 60), sum: e.sum }))
+    return o
+}
+
+/** The time in the city. A mode with its own hour has a clock of its own; the day goes on where it was afterwards. */
+export class Days {
+    hour = MORNING; day = 1; private aside: { hour: number; day: number } | null = null
+    get real() { return this.aside || { hour: this.hour, day: this.day } }
+    /** Whether this time counts. */
+    get counts() { return !this.aside }
+    begin(hour = MORNING, day = 1) { this.hour = hour; this.day = day; this.aside = null }
+    pass(hours: number) { this.hour += hours; while (this.hour >= 24) { this.hour -= 24; this.day++ } }
+    /** On to this hour: tomorrow's, when today's is over. */
+    to(hour: number) { if (hour < this.hour) this.day++; this.hour = hour }
+    enter(mode: Mode) { const own = MODES[mode].hour; if (this.aside) { Object.assign(this, this.aside); this.aside = null } if (own !== null) { this.aside = { hour: this.hour, day: this.day }; this.hour = own } }
+}

@@ -49,8 +49,12 @@ export class Jobs {
     private seat(v: Vehicle, look: Look, behind: boolean) { const o = seated(look), [x, y, z] = v.spec.seat; o.position.set(behind ? -x : x, y, behind ? z - 0.75 : z); o.scale.setScalar(v.spec.size); v.parts.root.add(o); if (!behind) v.driver = o; return o }
     private say(...l: Line[]) { for (const a of l) this.lines.push([...a] as Line) }
     get line(): Line | null { return this.lines[0] || null }
+    /** Kaki has a job, and this way of playing leads the player to it. */
+    private get calls() { return !this.now && this.game.rules.jobs === 'lead' && this.done < MISSIONS.length }
+    /** Ends whatever goes on, without blame. */
+    drop() { this.end(); this.lines.length = 0; this.failed = false; this.news = null }
     /** Kaki is near enough to talk to, and has something to say. */
-    canTalk() { return !this.now && !this.game.driving && this.done < MISSIONS.length && this.game.me.state === 'up' && this.game.me.pos.distanceTo(this.kaki.pos) < 3 }
+    canTalk() { return !this.now && this.game.rules.jobs !== 'none' && !this.game.driving && this.done < MISSIONS.length && this.game.me.state === 'up' && this.game.me.pos.distanceTo(this.kaki.pos) < 3 }
 
     begin(m = MISSIONS[this.done], fare = 0) {
         this.end(); this.failed = false; this.now = { m, at: -1, left: null, limit: 0, bumps: 0, hits: 0, fare }; this.lines.length = 0; this.say(...m.talk); this.next()
@@ -60,7 +64,7 @@ export class Jobs {
 
     private next() {
         const { game } = this, n = this.now!; n.at++; const s = n.m.steps[n.at]
-        if (!s) { game.money += n.m.pay; game.noise('cash', game.me.centre()); this.news = { title: n.fare ? 'Fare paid' : 'Job done', text: `₹${n.m.pay}`, good: true }; this.lines.length = 0; this.say(n.m.end); if (!n.fare) this.done++; this.end(); game.changed = true; if (this.done === MISSIONS.length && !n.fare) this.say([K, 'The stand is safe, and half of it is yours. The city always needs a taxi: go and find passengers.']); return }
+        if (!s) { game.paid(n.m.pay, n.fare ? 'Taxi fare' : n.m.title); game.noise('cash', game.me.centre()); this.news = { title: n.fare ? 'Fare paid' : 'Job done', text: `₹${n.m.pay}`, good: true }; this.lines.length = 0; this.say(n.m.end); if (!n.fare) this.done++; this.end(); game.changed = true; if (this.done === MISSIONS.length && !n.fare) this.say([K, 'The stand is safe, and half of it is yours. The city always needs a taxi: go and find passengers.']); return }
         if (s.say) { this.lines.length = 0; this.say(s.say) } n.hits = 0; this.goal = s.do === 'go' ? this.stop(s.to) : null
         if (s.do === 'go' && s.board) { this.guest.stow(); this.dress(s.board); this.guest.back(this.goal!.kerb); this.guest.yaw = this.goal!.yaw - Math.PI / 2 }
         if (s.do === 'lose' && game.police!.heat < s.heat) game.police!.crime(s.heat - game.police!.heat)
@@ -91,7 +95,7 @@ export class Jobs {
         const stand = (who: Person) => { if (who.state === 'up') who[who.pos.distanceToSquared(me.pos) > 45 * 45 ? 'glide' : 'walk'](new THREE.Vector3()) }
         stand(this.kaki); if (this.guest.root.visible) stand(this.guest); for (const w of this.boys) this.fight(w, here)
         const near = (k: Stop, by: number) => Math.hypot(k.road.x - here.x, k.road.z - here.z) < by, stopped = game.driving && Math.abs(game.car.speed) < 1 && (!game.flying || game.flying.landed)
-        if (!n) { this.goal = null; this.mark = this.done < MISSIONS.length ? this.kaki.pos : null; this.seekFare(here, stopped, near); return }
+        if (!n) { this.goal = null; this.mark = this.calls ? this.kaki.pos : null; this.seekFare(here, stopped, near); return }
         const s = n.m.steps[n.at]; this.mark = this.goal?.road || null
         if (n.left !== null && (n.left -= STEP) < 0) return this.fail('Too late.')
         if (this.inside && !game.driving && Math.hypot(this.inside.v.body.translation().x - here.x, this.inside.v.body.translation().z - here.z) > 45) return this.fail('Your passenger walked off.')
@@ -113,7 +117,7 @@ export class Jobs {
 
     /** Between jobs, in an empty taxi: somebody at the kerb wants a ride. */
     private seekFare(here: THREE.Vector3, stopped: boolean, near: (k: Stop, by: number) => boolean) {
-        const { game } = this, ways = game.place.ways!, off = !game.driving || game.car.kind !== 'taxi' || !!game.police!.stars
+        const { game } = this, ways = game.place.ways!, off = !game.rules.fares || !game.driving || game.car.kind !== 'taxi' || !!game.police!.stars
         if (this.fare && (off || !near(this.fare, 230))) { this.fare = null; this.guest.stow() } if (off) return
         if (!this.fare) {
             if (this.tick % 60) return; const a = Math.random() * 6.3, d = 70 + Math.random() * 60, k = ways.stop('', here.clone().add(new THREE.Vector3(Math.sin(a) * d, 0, Math.cos(a) * d))); if (near(k, 45) || !near(k, 190)) return
@@ -143,11 +147,11 @@ export class Jobs {
         const n = this.now, s = n?.m.steps[n.at]; let goal = ''
         if (n && s) { goal = s.goal; if (this.inside && !this.game.driving) goal = 'Get back into the taxi'; else if (s.do === 'go' && n.m.kind && !(this.game.driving && this.game.car.kind === n.m.kind)) goal = `Get into a ${n.m.kind}`; if (s.do === 'ram') goal += ` · ${n.hits} of ${s.times}`; if (s.do === 'beat') goal += ` · ${this.boys.filter((w) => w.out).length} of ${this.boys.length}`; if (n.m.bumps !== undefined && this.inside) goal += ` · ${n.bumps} of ${n.m.bumps} knocks` }
         else if (this.fare) goal = 'Somebody needs a taxi: stop beside them'
-        else if (!n && this.done < MISSIONS.length && !this.failed) goal = 'See Shanti Kaki at the taxi stand'
+        else if (this.calls && !this.failed) goal = 'See Shanti Kaki at the taxi stand'
         return { title: n?.m.title || '', goal, left: n?.left ?? null, line: this.line }
     }
     /** Where the line on the map leads. */
     get target() { return this.now ? this.mark : this.fare ? this.fare.road : this.mark }
-    blips() { const out: Blip[] = []; if (!this.now && this.done < MISSIONS.length) out.push({ x: this.kaki.pos.x, z: this.kaki.pos.z, colour: '#d9572b' }); const t = this.now ? this.mark : this.fare?.road; if (t) out.push({ x: t.x, z: t.z, colour: '#1f9d55' }); return out }
+    blips() { const out: Blip[] = []; if (this.calls) out.push({ x: this.kaki.pos.x, z: this.kaki.pos.z, colour: '#d9572b' }); const t = this.now ? this.mark : this.fare?.road; if (t) out.push({ x: t.x, z: t.z, colour: '#1f9d55' }); return out }
     people() { return [this.kaki, ...(this.guest.root.visible ? [this.guest] : [])] }
 }

@@ -21,7 +21,7 @@ export class Police {
     /** How close they are to catching the player, 0 to 1. */
     get held() { return this.grab / CATCH }
 
-    crime(much: number) { if (this.game.perks.has('SAFE')) return; const before = this.stars; this.heat = Math.min(13, this.heat + much); this.hidden = Math.min(this.hidden, 0); if (this.stars > before) { this.hidden = -10; /* time to get here */ this.last.copy(this.game.me.centre()); this.game.noise('whistle', this.last, 0.8); this.tick = 0 } }
+    crime(much: number) { if (this.game.perks.has('SAFE') || !this.game.rules.police) return; const before = this.stars; this.heat = Math.min(13, this.heat + much); this.hidden = Math.min(this.hidden, 0); if (this.stars > before) { this.hidden = -10; /* time to get here */ this.last.copy(this.game.me.centre()); this.game.noise('whistle', this.last, 0.8); this.tick = 0 } }
     /** One star more; false when there are no more. */
     raise() { const s = this.stars; if (s >= NEED.length - 1) return false; this.crime(NEED[s + 1] - this.heat + 0.3); return true }
     calm() { this.heat = this.hidden = this.grab = 0; this.seen = false }

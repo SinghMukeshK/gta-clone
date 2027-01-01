@@ -2,7 +2,7 @@ import { test, before } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import * as THREE from 'three'
-import { RAPIER } from '../src/physics.ts'
+import { RAPIER, GROUP } from '../src/physics.ts'
 import { Game, idle, type Input } from '../src/game.ts'
 import { buildCity, type CityData } from '../src/city.ts'
 
@@ -25,12 +25,44 @@ test('plane: takes off along the promenade, flies, turns, and lands again', () =
     for (let i = 0; i < 300 && Math.abs(v.speed) > 0.5; i++) g.step(idle()); g.step({ ...idle(), use: true }); assert.ok(!g.driving, `${v.speed}`)
 })
 
-test('flying into buildings: the pilot stays in, and nobody is sent back to the start', () => {
-    for (const kind of ['heli', 'plane']) { const { g, v } = board(kind); let hard = 0
-        for (const [name, yaw] of [['CSMT', 0], ['CSMT', 2], ['Hutatma Chowk', 1], ['Hutatma Chowk', 4], ['Horniman Circle', 5]] as const) {
-            const k = g.jobs!.stop(name); g.place.update(k.road, true); v.park(k.road.clone().setY(9), yaw); v.body.setLinvel({ x: Math.sin(yaw) * 25, y: 0, z: Math.cos(yaw) * 25 }, true); run(g, 7, { z: 1 }, () => { hard = Math.max(hard, v.crash); assert.ok(g.flying === v); assert.ok(g.me.pos.y > -1) }); const p = g.me.pos.clone(); run(g, 6, { z: 1, lift: 1 }); assert.ok(g.me.pos.y > p.y - 12)
-        }
-        assert.ok(hard > 5, `${kind} ${hard}`); assert.ok(v.up() > 0.5, `${kind} is level again: ${v.up()}`) }
+/** Flies this aircraft at a wall near this place, and gives back how it went. */
+const into = (kind: string, fast: number, mode: 'roam' | 'relax' = 'roam') => {
+    const { g, v } = board(kind), k = { road: g.jobs!.stop('Horniman Circle').road.clone() }; g.setMode(mode); g.place.update(k.road, true); g.world.step()
+    // a house straight ahead, with nothing in the way of the wings
+    const at = k.road, ray = (a: number, o: number) => g.world.castRayAndGetNormal(new RAPIER.Ray({ x: at.x + Math.cos(a) * o, y: 8.5, z: at.z - Math.sin(a) * o }, { x: Math.sin(a), y: 0, z: Math.cos(a) }), 70, true, undefined, GROUP.onlyWorld)
+    let yaw = 0, found = false; for (const name of ['Horniman Circle', 'CSMT', 'Hutatma Chowk', 'Town Hall', 'Churchgate Station', 'St Thomas Cathedral']) { if (found) break; at.copy(g.jobs!.stop(name).road); g.place.update(at, true); g.world.step(); for (let a = 0; a < 6.28 && !found; a += 0.04) { const h = ray(a, 0); if (!h || h.timeOfImpact < 12 || h.timeOfImpact > 60 || h.normal.x * Math.sin(a) + h.normal.z * Math.cos(a) > -0.97 || !g.place.built!(at.x + Math.sin(a) * (h.timeOfImpact + 0.5), at.z + Math.cos(a) * (h.timeOfImpact + 0.5))) continue; if ([-5, -2.5, 2.5, 5].every((o) => (ray(a, o)?.timeOfImpact ?? 99) > h.timeOfImpact - 1)) { yaw = a; found = true } } } assert.ok(found, 'a wall')
+    v.park(k.road.clone().setY(8.5), yaw); v.power = fast / 44; Object.assign(v, { rev: 1 }); v.body.setLinvel({ x: Math.sin(yaw) * fast, y: 0, z: Math.cos(yaw) * fast }, true); g.bursts.length = 0; let hard = 0; const seen = new Set<string>()
+    let left = 50; for (let i = 0; i < 60 * 4 && left; i++) { g.step({ ...idle(), z: 1 }); if (hard) left--; hard = Math.max(hard, v.crash) < 2 ? 0 : Math.max(hard, v.crash) } for (const b of g.bursts) seen.add(b.what); return { g, v, hard, seen, y: 8.5 }
+}
+
+test('straight into a wall: it breaks, falls and lies there, marks the wall, and the pilot is still inside and can get out', () => {
+    for (const kind of ['heli', 'plane']) {
+        const { g, v, hard, seen, y } = into(kind, 26); assert.ok(hard > 5, `${kind} ${hard}`); assert.ok(v.broken, kind); assert.ok(seen.has('wall'), `${kind}: ${[...seen]}`); assert.ok(v.harm > 0.25)
+        let spin = 0; run(g, 5, { z: 1, lift: 1 }, () => { const w = v.body.angvel(); spin = Math.max(spin, Math.hypot(w.x, w.y, w.z)); assert.ok(g.me.pos.distanceTo(v.body.translation() as THREE.Vector3) < 1e-3, 'in the cabin'); assert.ok(Number.isFinite(v.harm)) })
+        assert.ok(v.body.translation().y < y - 4, `${kind} fell: ${v.body.translation().y}`); assert.ok(v.body.translation().y > 0); assert.ok(spin > 0.5, `${kind} tumbles ${spin}`); assert.ok(v.velocity().length() < 1.5, 'lies still')
+        g.step({ ...idle(), use: true }); assert.ok(!g.driving, kind); run(g, 1); assert.equal(g.me.state === 'riding', false); const p = g.me.pos; assert.ok(p.y > -0.1 && p.y < 9, `${p.y}`); assert.ok(g.canRide() !== v, 'nobody takes a wreck'); assert.ok(Math.hypot(p.x - v.body.translation().x, p.z - v.body.translation().z) < 6)
+        g.toStand(); run(g, 0.2); assert.ok(!v.broken && v.harm === 0, 'as new at its place')
+    }
+})
+
+test('a gentle touch throws it back, and the pilot gets it under control again', () => {
+    for (const kind of ['heli', 'plane'] as const) { const { g, v } = board(kind); v.park(new THREE.Vector3(0, 100, 0), 0); v.power = 0.7; v.body.setLinvel({ x: 0, y: 0, z: 25 }, true); run(g, 0.5, { z: 1 }); v.body.applyImpulse({ x: v.spec.mass * 6, y: 0, z: 0 }, true); v.body.applyTorqueImpulse({ x: 0, y: 0, z: v.spec.mass * 3 }, true); v.crash = 0
+        g.world.step(); v.after(); assert.ok(v.crash > 4, `${v.crash}`); assert.ok(!v.broken); const x = v.velocity().x; g.step({ ...idle(), z: 1 }); assert.ok(v.velocity().x > x * 0.8, 'keeps going where it was thrown'); run(g, 5, { z: 1 }); assert.ok(v.up() > 0.9 && Math.abs(v.velocity().x) < 6 && v.body.translation().y > 60, `${kind} ${v.up()} ${v.velocity().x}`) }
+})
+
+test('a car that is hit is dented and thrown, its driver is out, and people nearby fall', () => {
+    for (const kind of ['heli', 'plane']) {
+        const { g, v } = board(kind), at = new THREE.Vector3(0, 0, 0), k = g.place.ways!.stop('', g.place.named!.find((n) => n.name === 'Oval Maidan')!.at), o = g.cars.find((c) => c.driver && c.kind === 'car' && !c.role)!, w = g.walkers[0]; at.copy(k.road)
+        const s = Math.sin(k.yaw), c = Math.cos(k.yaw); g.place.update(at, true); g.traffic!.drop(o); o.park(at, k.yaw + 1.57); g.traffic!.join(o, 1); w.who.place(at.clone().add(new THREE.Vector3(-s * 2.5 + c * 1.6, 0.2, -c * 2.5 - s * 1.6))); w.points = []
+        v.park(at.clone().add(new THREE.Vector3(-s * 9, 0.5, -c * 9)), k.yaw); v.power = 0.6; Object.assign(v, { rev: 1 }); v.body.setLinvel({ x: s * 24, y: 0, z: c * 24 }, true); let fast = 0, down = false; const was = o.body.translation(); run(g, 2.5, { z: 1 }, () => { fast = Math.max(fast, o.velocity().length()); down ||= w.who.state === 'down' })
+        assert.ok(o.harm > 0.1, `${kind}: harm ${o.harm}`); assert.ok(fast > 4, `${kind}: ${fast} m/s`); assert.ok(Math.hypot(o.body.translation().x - was.x, o.body.translation().z - was.z) > 1.5); assert.ok(!o.driver, `${kind}: the driver is still in`); assert.ok(v.harm > 0.1)
+    }
+})
+
+test('in Relax it bounces off, and nothing breaks', () => { const { v, seen } = into('heli', 26, 'relax'); assert.ok(!v.broken); assert.equal(v.harm, 0); assert.ok(!seen.has('wall')) })
+
+test('a wreck in the sea: the pilot is back on land, and a new one stands at its place', () => {
+    const { g, v } = board('heli'); v.park(new THREE.Vector3(g.place.start.x - 120, 12, g.place.start.z), 0); v.wreck(); run(g, 12); assert.ok(!g.driving, `${v.body.translation().y}`); assert.equal(g.me.state, 'up'); assert.ok(g.me.pos.y > 0); assert.ok(!v.broken)
 })
 
 test('the edge of the city and the sea: turned back, never lost', () => {

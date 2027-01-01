@@ -9,8 +9,10 @@
   #c, #whole canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block }
   #map { position: absolute; left: 24px; bottom: 24px; width: 196px; height: 196px; border-radius: 50%; box-shadow: 0 0 0 4px #fff8e8, 0 3px 12px #0008 }
   #street { position: absolute; left: 240px; bottom: 28px; font-size: 22px; font-weight: 800; max-width: 34vw; line-height: 1.2 }
-  #time { font-size: 17px; font-weight: 600 }
+  #time, #next { font-size: 17px; font-weight: 600 } .touch :is(#time, #next) { font-size: 13px }
   #whole { position: fixed; inset: 0 } #whole p { position: absolute; left: 0; right: 0; bottom: 14px; margin: 0; text-align: center; font-size: 15px }
+  #mapKeys { position: absolute; right: calc(16px + env(safe-area-inset-right, 0px)); top: 14px; display: flex; gap: 8px } #mapKeys button { padding: 10px 18px; font-size: 16px }
+  #whole canvas { touch-action: none } #whole p { pointer-events: none } #mapSays { color: #ffd34d } #tip { position: absolute; left: 0; top: 0; pointer-events: none; background: #17181ae6; padding: 3px 10px; border-radius: 6px; font-size: 15px; white-space: nowrap }
   a { color: inherit }
   #hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 3px #000a }
   #speed { position: absolute; right: 28px; bottom: 22px; font-size: 54px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums }
@@ -27,17 +29,10 @@
   button { font: inherit; font-size: 21px; font-weight: 800; color: #17181a; background: #f7c325; border: 0; border-radius: 6px; padding: 12px 34px; cursor: pointer }
   button:hover { background: #ffd34d } button:disabled { opacity: .6; cursor: wait } button:focus-visible { outline: 3px solid #fff8e8; outline-offset: 3px }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 1px 22px; margin: 18px 0 0; font-size: 15px; line-height: 1.4 } dt { color: #f7c325 } dd { margin: 0; font-weight: 500 }
-  #phone { position: fixed; right: 28px; bottom: 24px; width: 272px; height: min(540px, calc(100dvh - 24px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 14px 12px 12px; background: #17181a; border: 3px solid #3a3c40; border-radius: 28px; box-shadow: 0 10px 30px #0009; touch-action: manipulation; user-select: none; -webkit-user-select: none }
-  #phone header { display: flex; justify-content: space-between; align-items: center; padding: 0 8px; font-size: 14px } #phone button { padding: 0; font-size: 15px; background: #fff8e81f; color: #fff8e8; border-radius: 10px } #phone button[aria-pressed=true] { background: #f7c325; color: #17181a } #phone #hangup { padding: 6px 12px }
-  #number { min-height: 34px; line-height: 34px; font-size: 27px; text-align: center; letter-spacing: 3px; font-variant-numeric: tabular-nums } #reply { min-height: 38px; font-size: 14px; line-height: 19px; text-align: center; color: #ffd34d; display: grid; place-items: center }
-  #pad { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px } #pad button { font-size: 21px; line-height: 1.05 } #pad small { display: block; font-size: 11px; font-weight: 600; opacity: .75 } #pad .word { font-size: 15px } #pad .word small { display: none } #phone #pad .call { background: #2f9e5b; color: #fff }
-  #codes { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; gap: 6px } #codes button { flex: none; text-align: left; padding: 7px 12px; line-height: 1.25 } #codes small { display: block; font-size: 12px; font-weight: 500; opacity: .8; font-variant-numeric: tabular-nums }
-  #tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px } #tabs button { height: 36px } #phone[data-tab=dial] #codes, #phone[data-tab=codes] :is(#pad, #number) { display: none }
-  .calling:not(.touch) :is(#speed, #height) { right: 326px }
   #touch { position: fixed; inset: 0; display: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; --r: env(safe-area-inset-right, 0px); --l: env(safe-area-inset-left, 0px) } .touch #hud:not([hidden]) ~ #touch { display: block }
   #touch button { position: absolute; box-sizing: border-box; padding: 0; width: 64px; height: 64px; border-radius: 50%; font-size: 14px; line-height: 1.1; background: #17181a8c; color: #fff8e8; border: 2px solid #fff8e8a0; touch-action: none; right: calc(var(--r) + var(--x)); bottom: calc(var(--y) + env(safe-area-inset-bottom, 0px)) } #touch button.down { background: #f7c325; color: #17181a }
   #touch .big { width: 82px; height: 82px; font-size: 16px } #touch .menu { width: 46px; height: 46px; top: 12px; bottom: auto; font-size: 12px; border-radius: 12px; width: 58px }
-  #touch:not([data-mode=foot]) .foot, #touch:not([data-mode=drive]) .drive, #touch:not([data-mode=fly]) .fly { display: none } .calling #touch button { display: none }
+  #touch:not([data-mode=foot]) .foot, #touch:not([data-mode=drive], [data-mode=train]) .drive, #touch[data-mode=train] .drive[data-key=Space], #touch:not([data-mode=fly]) .fly { display: none } .calling #touch button { display: none }
   #touch[data-mode=fly] [data-key=KeyE] { --x: 116px !important; --y: 68px !important }
   @media (max-height: 500px) { #whole p { bottom: 8px; font-size: 13px } }
   #stick { position: absolute; left: calc(var(--l) + 92px); top: calc(100% - 92px); width: 108px; height: 108px; margin: -54px; border-radius: 50%; border: 2px solid #fff8e880; background: #17181a40; pointer-events: none } #stick i { position: absolute; inset: 29px; border-radius: 50%; background: #fff8e8a8 } #stick.down i { background: #f7c325 }
@@ -47,15 +42,15 @@
   .touch #task { left: calc(env(safe-area-inset-left, 0px) + 126px); top: 10px; max-width: 24vw; font-size: 15px } .touch #job { font-size: 16px } .touch #left { font-size: 22px } .touch #top { right: calc(env(safe-area-inset-right, 0px) + 14px); top: 62px } .touch #money { font-size: 21px } .touch #stars { font-size: 18px }
   .touch #talk { left: calc(env(safe-area-inset-left, 0px) + 24vw + 134px); right: calc(env(safe-area-inset-right, 0px) + 146px); transform: none; top: 10px; width: auto; max-width: 420px; padding: 6px 12px } .touch #words { font-size: 14px } .touch #who { font-size: 13px } .touch #newsTitle { font-size: 38px } .touch #newsText { font-size: 18px }
   .touch #speed { right: auto; left: 50%; bottom: 10px; transform: translateX(-50%); font-size: 34px } .touch #speed small { font-size: 14px } .touch #height { right: auto; left: calc(50% + 74px); bottom: 14px; font-size: 16px } .touch #hint { bottom: 58px; font-size: 15px; width: max-content; box-sizing: border-box; max-width: calc(100vw - 440px) } .touch #hint.tap { position: fixed; z-index: 1; pointer-events: auto; background: #f7c325; color: #17181a; padding: 12px 18px }
-  .touch #dot { display: none } .touch #phone { right: calc(env(safe-area-inset-right, 0px) + 84px); bottom: 8px; height: calc(100dvh - 16px); padding: 8px 10px; gap: 5px; border-radius: 20px } .touch #reply { min-height: 19px } .touch #number { min-height: 28px; line-height: 28px; font-size: 22px } .touch #tabs button { height: 40px }
+  .touch #dot { display: none }
   .thumbs { display: none } .touch .thumbs { display: grid } .touch .keys { display: none }
   [hidden] { display: none !important }
 </style>
-<link rel="stylesheet" href="/src/home.css">
+<link rel="stylesheet" href="/src/home.css"><link rel="stylesheet" href="/src/phone.css">
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="hud" hidden><canvas id="map"></canvas><div id="street"><div id="where"></div><div id="time"></div></div><div id="task"><div id="job" hidden></div><div id="goal" hidden></div><div id="left" hidden></div></div><div id="top"><div id="money" hidden></div><div id="stars" hidden></div></div><div id="news" hidden><div id="newsTitle"></div><div id="newsText"></div></div><div id="talk" hidden><div id="who"></div><div id="words"></div></div><div id="held" hidden></div><div id="dot"></div><div id="speed" hidden><span>0</span><small>km/h</small></div><div id="height" hidden></div><div id="hint" hidden></div></div>
+<div id="hud" hidden><canvas id="map"></canvas><div id="street"><div id="where"></div><div id="next" hidden></div><div id="time"></div></div><div id="task"><div id="job" hidden></div><div id="goal" hidden></div><div id="left" hidden></div></div><div id="top"><div id="money" hidden></div><div id="stars" hidden></div></div><div id="news" hidden><div id="newsTitle"></div><div id="newsText"></div></div><div id="talk" hidden><div id="who"></div><div id="words"></div></div><div id="held" hidden></div><div id="dot"></div><div id="speed" hidden><span>0</span><small>km/h</small></div><div id="height" hidden></div><div id="hint" hidden></div></div>
 <div id="touch" data-mode="foot"><div id="stick"><i></i></div>
   <button id="mapTap" data-key="KeyM" aria-label="Whole map"></button><button class="menu" data-key="Pause" style="--x:12px">Pause</button><button class="menu" data-key="Phone" style="--x:78px">Phone</button>
   <button class="big foot" data-key="Punch" style="--x:20px;--y:22px">Punch</button><button class="foot" data-key="Space" style="--x:114px;--y:18px">Jump</button>
@@ -63,7 +58,13 @@
   <button class="big fly" data-key="Space" style="--x:20px;--y:114px">Up</button><button class="big fly" data-key="ShiftLeft" style="--x:20px;--y:22px">Down</button>
   <button data-key="KeyE" style="--x:98px;--y:110px" hidden></button>
 </div>
-<div id="phone" data-tab="dial" role="dialog" aria-label="Mobile phone" hidden><header><span>Mobile</span><button type="button" id="hangup">Close</button></header><div id="number"></div><div id="reply" aria-live="polite"></div><div id="pad"></div><div id="codes"></div><div id="tabs"><button type="button" data-tab="dial">Dial</button><button type="button" data-tab="codes">All codes</button></div></div>
+<div id="phone" role="dialog" aria-label="Mobile phone" hidden><div id="glass">
+  <svg viewBox="0 0 200 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="w1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d0b1c"/><stop offset=".5" stop-color="#1c050d"/><stop offset="1" stop-color="#4a0d24"/></linearGradient><linearGradient id="w2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5f97" stop-opacity=".9"/><stop offset="1" stop-color="#8f1741" stop-opacity=".1"/></linearGradient><filter id="w3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter></defs><rect width="200" height="400" fill="url(#w1)"/><g fill="none" stroke="url(#w2)"><path d="M-30 330C60 300 60 190 110 130S220 60 240-20" stroke-width="16" opacity=".55" filter="url(#w3)"/><path d="M-30 330C60 300 60 190 110 130S220 60 240-20" stroke-width="1.600"/><path d="M-20 420C90 380 100 260 150 210S230 150 250 90" stroke-width="20" opacity=".4" filter="url(#w3)"/><path d="M-20 420C90 380 100 260 150 210S230 150 250 90" stroke-width="1.300"/><path d="M-40 230C30 210 30 110 70 70S140 10 150-30" stroke-width="1" opacity=".7"/></g></svg>
+  <div id="status"><span class="clock"></span><svg viewBox="0 0 84 20" aria-hidden="true"><rect x="0" y="12" width="3.500" height="5" rx="1"/><rect x="5" y="9" width="3.500" height="8" rx="1"/><rect x="10" y="6" width="3.500" height="11" rx="1"/><rect x="15" y="3" width="3.500" height="14" rx="1"/><text x="24" y="16.500" font-size="15.500" font-weight="700">5G</text><rect x="51" y="3.500" width="27" height="13.500" rx="4" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1.400"/><rect x="53.200" y="5.700" width="18" height="9" rx="2.200"/><path d="M80 8v5a3 3 0 0 0 0-5z" fill-opacity=".6"/></svg></div>
+  <div id="front"><div id="head"><span class="clock"></span></div><div id="grid"></div><div id="dock"></div></div>
+  <div id="inside" hidden><header><button type="button" class="back" aria-label="Back"></button><h3></h3></header><div class="body"></div></div>
+  <p id="toast" role="status" hidden></p><button type="button" id="homeBar" aria-label="Home screen; again to put the phone away"></button>
+</div></div>
 <div id="menu"><div id="home">
   <h1 id="logo"><svg viewBox="0 0 432 212" role="img" aria-label="Open World: explore, drive, survive"><g fill="#121417"><path d="M52 92V70h10v-8h12v-9h7V39l5-9 5 9v14h7v20h8V60h14v10h6V46h10V34h16v36h5V22h7V8h3v14h8v44h6V48h6l8-9 8 9v20h7V58h22v12h8V60h10v32z"/><path d="M318 92V56h3v-9l5-5 5 5v5h22v-5l5-5 5 5v9h3v36h-12V76a12 12 0 0 0-24 0v16z"/><path d="M268 24h36v3h-16v4c9 0 16 5 18 12h-25c-6 0-9-4-10-9l-19-4-3-8h4l4 5 14 1v-1h15v-3h-18zM280 46h27v2h-27z"/><path d="M14 86h404l14 14v50l-22 20H22L0 150v-50z"/></g>
     <text x="216" y="152" text-anchor="middle" textLength="404" lengthAdjust="spacingAndGlyphs" font-size="84" font-weight="800" fill="#fff">OPEN WORLD</text>
@@ -71,6 +72,7 @@
   <p id="msg" aria-live="polite"></p>
   <button type="button" id="play" class="item main" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="full" d="M6 3.5v17L20 12z"/></svg><b>Loading…</b></button>
   <button type="button" id="continue" class="item large" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6h6M4.6 10A8.3 8.3 0 1 1 4 14.5"/></svg><b>Continue game</b><small></small></button>
+  <button type="button" id="change" data-open="modes" class="item large" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-4-4M20 16H7l4 4"/></svg><b>Change mode</b></button>
   <button type="button" id="fresh" class="item large" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" stroke-width="4"/></svg><b>New game</b></button>
   <hr>
   <div class="pair"><button type="button" data-open="garage" class="item " disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="full" fill-rule="evenodd" d="M5.2 6.2A2 2 0 0 1 7 5h10a2 2 0 0 1 1.800 1.200L20.500 11a2 2 0 0 1 1.500 2v6h-3.500v-2h-13v2H2v-6a2 2 0 0 1 1.500-2zM6 11h12l-1.400-3.800H7.400zM6 15.300a1.300 1.300 0 1 0 0-2.600 1.300 1.300 0 0 0 0 2.600zm12 0a1.300 1.300 0 1 0 0-2.600 1.300 1.300 0 0 0 0 2.600z"/></svg><b>Garage</b></button><img id="shot" data-kind="suv" alt=""></div>
@@ -82,24 +84,27 @@
   <div id="here" class="chip" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1a8 8 0 0 0-8 8c0 6 8 14 8 14s8-8 8-14a8 8 0 0 0-8-8zm0 11a3 3 0 1 1 0-6 3 3 0 0 1 0 6z"/></svg><span></span></div>
   <p id="credit">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></p>
   <div id="panel" role="dialog" aria-labelledby="panelTitle" hidden><header><h2 id="panelTitle"></h2><button type="button" id="back">Back</button></header>
-    <section data-panel="garage" data-title="Garage"><p id="garageSays" aria-live="polite"></p><div id="cars"></div></section>
+    <section data-panel="modes" data-title="How do you want to play?"><p id="modesSay"></p><div id="modes" class="cards"></div></section>
+    <section data-panel="pick" data-title="Drive: pick a vehicle"><p>You start at the wheel.</p><div id="wheels" class="cars"></div></section>
+    <section data-panel="garage" data-title="Garage"><p id="garageSays" aria-live="polite"></p><div id="cars" class="cars"></div></section>
     <section data-panel="settings" data-title="Settings">
+      <div id="faces" class="faces" role="group" aria-label="Character"></div>
       <div id="gfx" class="choice" role="group" aria-label="Graphics"><span>Graphics</span><button type="button" data-q="auto">Auto</button><button type="button" data-q="light">Light</button><button type="button" data-q="medium">Medium</button><button type="button" data-q="high">High</button></div>
       <div class="choice"><span>Sound</span><button type="button" id="soundSet"></button></div>
       <div class="choice keysOnly"><span>Always run (Shift to walk)</span><button type="button" id="runSet"></button></div>
     </section>
     <section data-panel="how" data-title="How to play"><p class="goal">Explore the real streets from Marine Drive to CSMT. Shanti Kaki at the taxi stand has work for you, and a helicopter and a plane stand on the promenade.</p>
-  <dl class="thumbs"><dt>Left thumb</dt><dd>Move or steer; push all the way to run</dd><dt>Right thumb</dt><dd>Buttons; drag to look around</dd><dt>Small map</dt><dd>Tap for the whole map</dd><dt>Phone</dt><dd>Cheat codes</dd></dl>
+  <dl class="thumbs"><dt>Left thumb</dt><dd>Move or steer; push all the way to run</dd><dt>Right thumb</dt><dd>Buttons; drag to look around</dd><dt>Small map</dt><dd>Tap for the whole map, then tap a place to go there</dd><dt>Phone</dt><dd>Camera, map, bank, vehicles, cheat codes and more</dd></dl>
   <dl class="keys">
     <dt>W A S D</dt><dd>Move, or drive</dd><dt>Mouse</dt><dd>Look around</dd><dt>Shift</dt><dd>Run while held</dd><dt>Q</dt><dd>Run mode on or off</dd><dt>Space</dt><dd>Jump, or drift when driving</dd><dt>Flying</dt><dd>Space up, Shift down</dd>
-    <dt>Left click</dt><dd>Punch</dd><dt>E</dt><dd>Get in or out of a vehicle</dd><dt>H</dt><dd>Horn, or the siren of a police car or ambulance</dd><dt>F</dt><dd>Settle a fine with an officer</dd><dt>P</dt><dd>Mobile phone, for cheat codes</dd><dt>M</dt><dd>Map</dd><dt>T</dt><dd>Three hours later</dd><dt>N</dt><dd>Sound on or off</dd><dt>R</dt><dd>Fall over</dd><dt>Backspace</dt><dd>Back to the taxi stand</dd><dt>Esc</dt><dd>Pause</dd>
+    <dt>Left click</dt><dd>Punch</dd><dt>E</dt><dd>Get in or out of a vehicle</dd><dt>Trains</dt><dd>At Mumbai Central, press E beside the Vande Bharat or the Rajdhani to drive it. W to go, S to brake; standing still, S takes you to the other cab.</dd><dt>H</dt><dd>Horn, or the siren of a police car or ambulance</dd><dt>F</dt><dd>Settle a fine with an officer</dd><dt>P</dt><dd>Mobile phone: camera, map, bank, vehicles, cheat codes and more</dd><dt>M</dt><dd>Map; click a place to go there</dd><dt>T</dt><dd>Three hours later</dd><dt>N</dt><dd>Sound on or off</dd><dt>R</dt><dd>Fall over</dd><dt>Backspace</dt><dd>Back to the taxi stand</dd><dt>Esc</dt><dd>Pause</dd>
   </dl>
     </section>
-    <section data-panel="new" data-title="New game"><p>Start again from nothing? Your money and finished jobs will be lost.</p><div class="answers"><button type="button" id="sure" class="yes">Start new game</button><button type="button" class="no">Keep playing this one</button></div></section>
-    <section data-panel="exit" data-title="Exit"><p id="exitHome">Your money and finished jobs are saved in this browser. You can close this tab now.</p><div id="exitGame"><p>Go back to the home page? Your money and finished jobs are kept. A job you are in the middle of starts over.</p><div class="answers"><button type="button" id="leave" class="yes">Exit to home page</button><button type="button" class="no">Stay</button></div></div></section>
+    <section data-panel="new" data-title="New game"><p>Start again from nothing? Your money, finished jobs and days will be lost.</p><div class="answers"><button type="button" id="sure" class="yes">Start new game</button><button type="button" class="no">Keep playing this one</button></div></section>
+    <section data-panel="exit" data-title="Exit"><p id="exitHome">Your money, finished jobs and day are saved in this browser. You can close this tab now.</p><div id="exitGame"><p>Go back to the home page? Your money, finished jobs and day are kept. A job you are in the middle of starts over.</p><div class="answers"><button type="button" id="leave" class="yes">Exit to home page</button><button type="button" class="no">Stay</button></div></div></section>
   </div>
 </div>
-<div id="whole" hidden><canvas></canvas><p><span class="keysOnly">M or Esc closes the map.</span><span class="touchOnly">Tap to close the map.</span> Map data © OpenStreetMap contributors</p></div>
+<div id="whole" hidden><canvas></canvas><div id="mapKeys"><button type="button" id="closer">Closer</button><button type="button" id="shut">Close map</button></div><div id="tip" hidden></div><p><b id="mapSays" role="status"></b> <span class="keysOnly">Click a place to go there. Scroll to zoom, drag to move, M to close.</span><span class="touchOnly">Tap a place to go there. Pinch to zoom, drag to move.</span> Map data © OpenStreetMap contributors</p></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -8,13 +8,16 @@ import type { Place, Route } from './game.ts'
 import { Batch, WHITE, type Shape } from './mesh.ts'
 import { Rail } from './rail.ts'
 import { buildCentral } from './central.ts'
+import { buildVilla, clearPlot, villaAt } from './villa.ts'
+import { buildExpress } from './express.ts'
+import { ahead, boards, build, corners, placeSigns, type Sign } from './signs.ts'
 
 /** public/city.json, made by tools/build-city.ts. Numbers are tenths of a metre; a shape is its outline, then its holes. */
 type Ring = number[]
-export type Home = { p: Ring; f: number; s: number; c: string; /** a public building: no shops */ g?: 1 }
+export type Home = { p: Ring; f: number; s: number; c: string; /** a public building: no shops */ g?: 1; /** built on its own: only its outline is here */ own?: 1 }
 export type Tile = { x: number; z: number; road: Shape[]; paved: Shape[]; green: Shape[]; dirt: Shape[]; ballast: Shape[]; homes: Home[]; things: number[][] }
 export type Road = { p: Ring; w: number; n: string; k: string; two: number; j: number[] }
-export type CityData = { credit: string; tile: number; frame: number[]; /** the parts that were mapped */ boxes: number[][]; shore: Ring; /** 1: sand instead of a wall, for each piece of the shore */ beach: number[]; /** the two tracks of the local trains */ lines: Ring[]; platforms: { p: Ring; n: string }[]; /** x, z, direction of the road, its width, which track, both ways */ crossings: number[][]; /** the front of Mumbai Central */ central: number[]; rails: Ring[]; signals: number[][]; places: { name: string; x: number; z: number }[]; roads: Road[]; tiles: Tile[] }
+export type CityData = { /** the grounds of the villa, for the map */ villa?: { lawn: Ring; path: Ring }; credit: string; tile: number; frame: number[]; /** the parts that were mapped */ boxes: number[][]; shore: Ring; /** 1: sand instead of a wall, for each piece of the shore */ beach: number[]; /** the two tracks of the local trains */ lines: Ring[]; platforms: { p: Ring; n: string }[]; /** x, z, direction of the road, its width, which track, both ways */ crossings: number[][]; /** the front of Mumbai Central */ central: number[]; rails: Ring[]; signals: number[][]; places: { name: string; x: number; z: number }[]; roads: Road[]; tiles: Tile[] }
 
 const KERB = 0.14, FLOOR = 3.3, NEAR = 190, V2 = THREE.Vector2
 const UP = new THREE.Vector3(0, 1, 0)
@@ -73,10 +76,11 @@ function glow(map: THREE.Texture | null, on: (r: number, g: number, b: number, x
 }
 
 type Lane = { p: THREE.Vector3[]; w: number; name: string; kind: string }
-type Live = { bodies: RAPIER.RigidBody[]; posts: (RAPIER.Collider | null)[] } // posts: what each street lamp is made of for bumping into
+type Live = { bodies: RAPIER.RigidBody[]; posts: (RAPIER.Collider | null)[]; signs: (RAPIER.Collider | null)[] } // posts: what each street lamp is made of for bumping into
 
 export function buildCity(data: CityData) {
-    return (scene: THREE.Object3D, world: RAPIER.World): Place & { data: CityData; street(p: THREE.Vector3): string; shoreFar(p: THREE.Vector3): number; night(k: number, hour?: number): void; sight(p: THREE.Vector3, far: number): void } => {
+    clearPlot(data)
+    return (scene: THREE.Object3D, world: RAPIER.World): Place & { data: CityData; /** the names at the corners, and what is drawn of them */ signs: Sign[]; signsOf: Map<Tile, { list: Sign[]; mesh: THREE.Mesh; whole: Float32Array }>; street(p: THREE.Vector3): string; /** the next street across this one */ next(p: THREE.Vector3, yaw: number): { name: string; far: number } | null; shoreFar(p: THREE.Vector3): number; night(k: number, hour?: number): void; sight(p: THREE.Vector3, far: number): void } => {
         const S = data.tile, [x0, z0, x1, z1] = data.frame.map((v) => v / 10)
         const whole = data.boxes.map((b) => b.map((v) => v / 10)), EDGES = whole.map(([a, b, c, d]) => ({ x0: a + 30, z0: b + 45, x1: c - 18, z1: d - 45 })) // the last houses stay out of reach, so the city has no visible end
         const allowed = (x: number, z: number, by = 0) => EDGES.some((e) => x > e.x0 + by && x < e.x1 - by && z > e.z0 + by && z < e.z1 - by)
@@ -110,7 +114,7 @@ export function buildCity(data: CityData) {
         const fronds = (() => { const p: number[] = []; for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), at = (r: number, y: number, w: number) => [c * r - s * w, 7 + y, s * r + c * w]; const A = at(0, 0, 0), B = at(1.3, 0.55, 0.3), C = at(1.3, 0.55, -0.3), D = at(2.7, -0.5, 0); p.push(...A, ...B, ...C, ...B, ...D, ...C) } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); return g })()
         const bark = std(0x6b4d33), leaf = std(0x5c7a38), palm = new THREE.MeshStandardMaterial({ color: 0x6b8a3c, side: THREE.DoubleSide, roughness: 0.9 }), iron = std(0x4d5254, null, 0.6), bulb = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffdf9a, emissiveIntensity: 0.4 }), black = std(0x1d1e20, null, 0.6)
         const poolGeo = new THREE.CircleGeometry(6.5, 20).rotateX(-Math.PI / 2).translate(0, 0.06, 1.8), pool = new THREE.MeshBasicMaterial({ color: 0xffc36b, transparent: true, opacity: 0, visible: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, map: paint(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 2, 64, 64, 64); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#6a6a6a'); g.addColorStop(1, '#000000'); c.fillStyle = g; c.fillRect(0, 0, 128, 128) }) })
-        const night = (k: number, hour = 11) => { rail.night(k); central.night(k); central.time(hour); for (const m of walls) m.emissiveIntensity = k * 0.95; shop.emissiveIntensity = k * 0.8; bulb.emissiveIntensity = 0.1 + k * 3; pool.opacity = k * 0.95; pool.visible = k > 0.02 }
+        const night = (k: number, hour = 11) => { rail.night(k); express.night(k); central.night(k); villa.night(k); central.time(hour); for (const m of walls) m.emissiveIntensity = k * 0.95; shop.emissiveIntensity = k * 0.8; named.emissiveIntensity = k * 0.5; bulb.emissiveIntensity = 0.1 + k * 3; pool.opacity = k * 0.95; pool.visible = k > 0.02 }
         const many = (g: THREE.BufferGeometry, m: THREE.Material, list: THREE.Matrix4[], cast = true, into: THREE.Object3D = scene) => { if (!list.length) return null; const o = new THREE.InstancedMesh(g, m, list.length); list.forEach((x, i) => o.setMatrixAt(i, x)); o.castShadow = cast; o.receiveShadow = true; o.computeBoundingSphere(); into.add(o); return o }
         const lampsOf = new Map<Tile, { meshes: THREE.InstancedMesh[]; at: THREE.Matrix4[] }>()
         const shown: { t: Tile; here: THREE.Group }[] = []
@@ -121,6 +125,7 @@ export function buildCity(data: CityData) {
             const edge = new Batch(); for (const s of t.road) for (const [a, b] of edges(s, t, S)) { const len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [-(b[1] - a[1]) / len, 0, (b[0] - a[0]) / len]; edge.quad([[a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], KERB, b[1]], [a[0], KERB, a[1]]], n, [[0, 0], [len / 2, 0], [len / 2, 1], [0, 1]], WHITE) } put(edge, kerb)
             const w = walls.map(() => new Batch()), low = new Batch(), top = new Batch(), tanks: THREE.Matrix4[] = []
             for (const h of t.homes) {
+                if (h.own) continue
                 const colour = new THREE.Color('#' + h.c), high = h.f * FLOOR + KERB, sign = around(h.p), first = 3.7, seed = Math.abs(h.p[0] * 7 + h.p[1] * 13)
                 top.flat([h.p], high, 8, colour.clone().lerp(WHITE, 0.25))
                 for (let i = 0, j = h.p.length - 2; i < h.p.length; j = i, i += 2) {
@@ -141,6 +146,12 @@ export function buildCity(data: CityData) {
         }
 
         const onRoad = (x: number, z: number) => { const t = tileAt.get(Math.floor(x / S) + ',' + Math.floor(z / S)); return !!t && t.road.some((s) => within(x, z, s[0]) && !s.slice(1).some((h) => within(x, z, h))) }
+        // The names of the streets, at the corners where they meet: one thing to draw for each tile
+        const meet = corners(data), signs = placeSigns(data, meet, (x, z) => tileAt.get(Math.floor(x / S) + ',' + Math.floor(z / S)), within), { map: words, cell, plain } = boards(signs)
+        const named = new THREE.MeshStandardMaterial({ map: words, vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, emissive: words ? 0xffffff : 0, emissiveMap: words, emissiveIntensity: 0 })
+        const signsOf = new Map<Tile, { list: Sign[]; mesh: THREE.Mesh; whole: Float32Array }>()
+        for (const { t, here } of shown) { const list = signs.filter((s) => Math.floor(s.x / S) === t.x && Math.floor(s.z / S) === t.z); if (!list.length) continue; const b = new Batch(); for (const s of list) build(b, s, cell, plain); const mesh = b.mesh(named, true); here.add(mesh); signsOf.set(t, { list, mesh, whole: new Float32Array(b.pos) }) }
+
         // Road paint
         {
             const parts = new Map<string, Batch>(), strip = (x: number, z: number, ux: number, uz: number, len: number, wide: number, y = 0.015) => {
@@ -213,7 +224,7 @@ export function buildCity(data: CityData) {
             for (let o = -l.w / 2 + 1.2; o < l.w / 2; o += 2.5) for (const [y, geo] of [[0.95, board], [0.5, board]] as const) { const m = new THREE.Mesh(geo, stripes); m.position.set(o, y, 0); m.castShadow = true; g.add(m); if (y > 0.9) for (const s of [-0.9, 0.9]) { const f = new THREE.Mesh(foot, iron); f.position.set(o + s, 0.55, 0); g.add(f) } }
             scene.add(g)
         }
-        landmarks(scene, solid, data); const rail = new Rail(scene, world, data, onRoad), central = buildCentral(scene, world, data)
+        landmarks(scene, solid, data); const rail = new Rail(scene, world, data, onRoad), express = buildExpress(scene, world, data), central = buildCentral(scene, world, data), villa = buildVilla(scene, world)
 
         // What can be bumped into: only the tiles around the player
         const live = new Map<string, Live>()
@@ -223,12 +234,14 @@ export function buildCity(data: CityData) {
             for (const s of t.road) for (const [p, r] of edges(s, t, S)) b.quad([[p[0], -0.1, p[1]], [r[0], -0.1, r[1]], [r[0], KERB, r[1]], [p[0], KERB, p[1]]], [0, 1, 0], [[0, 0], [0, 0], [0, 0], [0, 0]], WHITE)
             if (b.pos.length) add(RAPIER.ColliderDesc.trimesh(new Float32Array(b.pos), Uint32Array.from({ length: b.pos.length / 3 }, (_, i) => i), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
             for (const h of t.homes) {
+                if (h.own) continue
                 const y = h.f * FLOOR + KERB, prism = (r: number[][]) => add(RAPIER.ColliderDesc.convexHull(new Float32Array(r.flatMap(([x, z]) => [x, -0.5, z, x, y, z]))))
                 const pts: number[][] = []; for (let i = 0; i < h.p.length; i += 2) pts.push([h.p[i] / 10, h.p[i + 1] / 10])
                 if (convex(h.p)) prism(pts); else for (const f of THREE.ShapeUtils.triangulateShape(pts.map(([x, z]) => new V2(x, z)), [])) prism(f.map((i) => pts[i]))
             }
             const posts: Live['posts'] = []; for (const [x, z, kind] of t.things) { const c = add(RAPIER.ColliderDesc.cylinder(2, kind === 1 ? 0.1 : 0.2).setTranslation(x / 10, 2, z / 10)); if (kind === 1) posts.push(c) }
-            return { bodies: [body], posts }
+            const signs = (signsOf.get(t)?.list || []).map((s) => add(RAPIER.ColliderDesc.cylinder(1.7, 0.08).setTranslation(s.x, 1.7, s.z)))
+            return { bodies: [body], posts, signs }
         }
         const away = (t: Tile, p: THREE.Vector3) => Math.hypot(Math.max(t.x * S - p.x, 0, p.x - (t.x + 1) * S), Math.max(t.z * S - p.z, 0, p.z - (t.z + 1) * S))
         const update = (p: THREE.Vector3, all = false) => {
@@ -245,8 +258,15 @@ export function buildCity(data: CityData) {
             const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -50, 0).setEnabled(false).setAngularDamping(0.4)); for (const [h, y, z, m] of [[3.5, 3.5, 0, 50], [0.1, 7, 0.9, 12]]) world.createCollider(RAPIER.ColliderDesc.cuboid(0.09, h, z ? 0.8 : 0.09).setTranslation(0, y, z).setMass(m).setFriction(0.9).setCollisionGroups(GROUP.debris), body)
             return { track: new Track(body), mesh: o as THREE.Object3D, home: new THREE.Vector3(0, -50, 0) }
         }); let nextFallen = 0
-        const mendLamps = (t: Tile, l: Live) => { if (l.posts.every(Boolean)) return; const { meshes, at } = lampsOf.get(t)!; for (const o of meshes) { at.forEach((m, i) => o.setMatrixAt(i, m)); o.instanceMatrix.needsUpdate = true } }
-        /** Breaks the lamps this vehicle runs into; gives back where they stood. */
+        /** The signs that lie about; each takes the shape of the one that was hit. */
+        const flat = Array.from({ length: 4 }, () => {
+            const mesh = new THREE.Mesh(new THREE.BufferGeometry(), named); mesh.castShadow = true; mesh.visible = false; scene.add(mesh)
+            const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, -50, 0).setEnabled(false).setAngularDamping(0.5)); for (const [w, h, y, m] of [[0.06, 1.7, 1.7, 14], [0.7, 0.35, 2.9, 9]]) world.createCollider(RAPIER.ColliderDesc.cuboid(w, h, 0.06).setTranslation(0, y, 0).setMass(m).setFriction(0.9).setCollisionGroups(GROUP.debris), body)
+            return { track: new Track(body), mesh: mesh as THREE.Object3D, home: new THREE.Vector3(0, -50, 0) }
+        }); let nextFlat = 0
+        const mendSigns = (t: Tile, l: Live) => { const o = signsOf.get(t); if (!o || l.signs.every(Boolean)) return; const a = o.mesh.geometry.getAttribute('position') as THREE.BufferAttribute; a.copyArray(o.whole); a.needsUpdate = true }
+        const mendLamps = (t: Tile, l: Live) => { mendSigns(t, l); if (l.posts.every(Boolean)) return; const { meshes, at } = lampsOf.get(t)!; for (const o of meshes) { at.forEach((m, i) => o.setMatrixAt(i, m)); o.instanceMatrix.needsUpdate = true } }
+        /** Breaks the lamps and signs this vehicle runs into; gives back where they stood. */
         const smash = (v: Vehicle) => {
             const s = v.velocity().setY(0), fast = s.length(), p = v.body.translation(), out: THREE.Vector3[] = []; if (fast < 7 || p.y > 6) return out; const long = v.spec.half[2] + 1
             for (let x = Math.floor((p.x - long) / S); x <= Math.floor((p.x + long) / S); x++) for (let z = Math.floor((p.z - long) / S); z <= Math.floor((p.z + long) / S); z++) {
@@ -255,6 +275,15 @@ export function buildCity(data: CityData) {
                     const e = at[i].elements, X = e[12], Z = e[14]; if (!c || Math.abs(X - p.x) > long + 1 || Math.abs(Z - p.z) > long + 1 || v.gap({ x: X, y: p.y, z: Z }) > 0.18 + fast / 40 || (X - p.x) * s.x + (Z - p.z) * s.z < 0) return
                     world.removeCollider(c, false); l.posts[i] = null; for (const o of meshes) { o.setMatrixAt(i, NONE); o.instanceMatrix.needsUpdate = true }
                     const f = fallen[nextFallen++ % fallen.length], b = f.track.body, q = new THREE.Quaternion().setFromRotationMatrix(at[i]); b.setEnabled(true); b.setTranslation({ x: X, y: KERB + 0.1, z: Z }, true); b.setRotation(q, true); b.setLinvel({ x: s.x * 0.55, y: 2.2, z: s.z * 0.55 }, true); b.setAngvel({ x: -s.z / fast * 1.1, y: (Math.random() - 0.5) * 2, z: s.x / fast * 1.1 }, true); f.track.save(); f.track.save(); f.mesh.visible = true
+                    out.push(new THREE.Vector3(X, KERB, Z))
+                })
+                const named = signsOf.get(t); if (named) l.signs.forEach((c, i) => {
+                    const n = named.list[i], { x: X, z: Z } = n; if (!c || Math.abs(X - p.x) > long + 1 || Math.abs(Z - p.z) > long + 1 || v.gap({ x: X, y: p.y, z: Z }) > 0.18 + fast / 40 || (X - p.x) * s.x + (Z - p.z) * s.z < 0) return
+                    world.removeCollider(c, false); l.signs[i] = null
+                    const f = flat[nextFlat++ % flat.length], b = f.track.body, from = named.mesh.geometry, part = new THREE.BufferGeometry(); for (const k of ['position', 'normal', 'uv', 'color']) { const a = from.getAttribute(k); part.setAttribute(k, new THREE.BufferAttribute((a.array as Float32Array).slice(n.from * a.itemSize, n.to * a.itemSize), a.itemSize)) }
+                    part.translate(-X, -KERB, -Z); const m = f.mesh as THREE.Mesh; m.geometry.dispose(); m.geometry = part
+                    const a = from.getAttribute('position') as THREE.BufferAttribute; for (let k = n.from; k < n.to; k++) a.setXYZ(k, X, -5, Z); a.needsUpdate = true // all in one point: nothing to see
+                    b.setEnabled(true); b.setTranslation({ x: X, y: KERB + 0.1, z: Z }, true); b.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); b.setLinvel({ x: s.x * 0.6, y: 2.4, z: s.z * 0.6 }, true); b.setAngvel({ x: -s.z / fast * 1.5, y: (Math.random() - 0.5) * 2, z: s.x / fast * 1.5 }, true); f.track.save(); f.track.save(); f.mesh.visible = true
                     out.push(new THREE.Vector3(X, KERB, Z))
                 })
             }
@@ -295,11 +324,13 @@ export function buildCity(data: CityData) {
         }
         /** At the kerb, half on the kerb so that others get past; on the left, as people drive here. */
         const given: THREE.Vector3[] = [] // the last places handed out: what goes there may not stand there yet
+        const gates = [villaAt(0, 0, 31), villaAt(29, 0, -14.2), ...central.buses.map((b) => b.at)]
         const parking = (near: THREE.Vector3, from: number, to: number) => {
             for (const b of central.bays) { const d = b.at.distanceTo(near); if (d >= from && d <= to && !given.some((g) => g.distanceTo(b.at) < 8) && free(b.at, 0.9)) { given.push(b.at.clone()); return { at: b.at.clone(), yaw: b.yaw } } } // the taxis at the station
             for (let n = 0; n < 12; n++) {
                 const s = somewhere(near, from, to, (l) => l.w >= 5.5 && l.w < 12); if (!s) return null
                 const a = s.lane.p[s.i - 1], b = s.lane.p[s.i], len = a.distanceTo(b) || 1, ux = (b.x - a.x) / len, uz = (b.z - a.z) / len, o = s.lane.w / 2 - 0.15, at = new THREE.Vector3(s.p.x + uz * o, 0, s.p.z - ux * o)
+                if (gates.some((g) => Math.hypot(at.x - g.x, at.z - g.z) < 8)) continue // the ways into the villa stay open
                 if (!given.some((g) => g.distanceTo(at) < 8) && free(at, 0.9) && free(at.clone().add(new THREE.Vector3(ux, 0, uz)), 0.8)) { given.push(at.clone()); if (given.length > 12) given.shift(); return { at, yaw: Math.atan2(ux, uz) } }
             }
             return null
@@ -329,9 +360,27 @@ export function buildCity(data: CityData) {
             for (const c of left) if (flat(c.body.translation()) > 185) { const s = parking(at, 70, 140); if (s) c.park(s.at, s.yaw) }
             for (const c of carts) if (flat(c[0].track.p1) > 185) { const s = parking(at, 60, 140); if (s) moveCart(c, s.at, s.yaw + Math.PI / 2) }
         }
+        const west = (z: number) => { let far = -Infinity; for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i]; if (a.y > z !== b.y > z) far = Math.max(far, a.x + (b.x - a.x) * (z - a.y) / (b.y - a.y) - 1) } return far }
+        // A house is kept with one tile, but may reach into the next ones
+        const houses = data.tiles.flatMap((t) => t.homes).map(({ p }) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (let i = 0; i < p.length; i += 2) { a = Math.min(a, p[i]); c = Math.max(c, p[i]); b = Math.min(b, p[i + 1]); d = Math.max(d, p[i + 1]) } return { p, a: a / 10, b: b / 10, c: c / 10, d: d / 10 } })
+        const built = (x: number, z: number) => houses.some((h) => x > h.a && x < h.c && z > h.b && z < h.d && within(x, z, h.p))
+        /** Room to stand, under the open sky: not in a house, on a roof, in the sea or past the edge. */
+        const stands = (x: number, z: number) => {
+            if (!allowed(x, z, 3) || x < west(z) + 2.5) return null; if (built(x, z)) return null
+            const hit = world.castRay(new RAPIER.Ray({ x, y: 150, z }, { x: 0, y: -1, z: 0 }), 160, true, undefined, GROUP.onlyWorld), y = hit ? 150 - hit.timeOfImpact : -1; if (y < -0.3 || y > 0.5) return null
+            const p = new THREE.Vector3(x, y + 0.04, z); return free(p, 0.35) ? p : null
+        }
+        const landAt = (to: { x: number; z: number }) => {
+            const { x, z } = to; if (!whole.some(([a, b, c, d]) => x > a && x < c && z > b && z < d) || x < west(z) - 40) return null
+            update(new THREE.Vector3(x, 0, z), true); world.step(); const here = stands(x, z); if (here) return here
+            // otherwise the nearest street: its near side first
+            const near: { d: number; x: number; z: number; sx: number; sz: number }[] = []
+            for (const l of usable) for (let i = 1; i < l.p.length; i++) { const a = l.p[i - 1], b = l.p[i], vx = b.x - a.x, vz = b.z - a.z, k = clamp(((x - a.x) * vx + (z - a.z) * vz) / (vx * vx + vz * vz || 1), 0, 1), qx = a.x + vx * k, qz = a.z + vz * k, d = Math.hypot(x - qx, z - qz), o = Math.min(1, (l.w / 2 + 1.2) / (d || 1)); if (d < 160) near.push({ d, x: qx, z: qz, sx: qx + (x - qx) * o, sz: qz + (z - qz) * o }) }
+            near.sort((a, b) => a.d - b.d); for (const n of near.slice(0, 40)) { const p = stands(n.sx, n.sz) || stands(n.x, n.z); if (p) return p } return null
+        }
         const shoreFar = (p: THREE.Vector3) => { let d = Infinity; for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i], vx = b.x - a.x, vy = b.y - a.y, t = clamp(((p.x - a.x) * vx + (p.z - a.y) * vy) / (vx * vx + vy * vy), 0, 1); d = Math.min(d, Math.hypot(p.x - a.x - vx * t, p.z - a.y - vy * t)) } return d }
-        const street = (p: THREE.Vector3) => { const s = nearest(p, (l) => !!l.name); return s.d < lanes[s.lane].w / 2 + 22 ? lanes[s.lane].name : '' }
-        return { start, look: heading, parked, props, carts, crowd: 30, cows: 3, net, pads, area: { parts: EDGES.map((e) => ({ x0: e.x0 + 28, x1: e.x1 - 28, z0: e.z0 + 28, z1: e.z1 - 28 })), west: (z: number) => { let far = -Infinity; for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i]; if (a.y > z !== b.y > z) far = Math.max(far, a.x + (b.x - a.x) * (z - a.y) / (b.y - a.y) - 1) } return far } }, ways: new Ways(net), named: data.places.map((p) => ({ name: p.name, at: new THREE.Vector3(p.x / 10, 0, p.z / 10) })), spot: parking, route, update, moveOn, smash, fallen, rail, data, street, shoreFar, night, sight }
+        const street = (p: THREE.Vector3) => { const room = villa.room(p); if (room) return `Golden Villa, ${room}`; const s = nearest(p, (l) => !!l.name); return s.d < lanes[s.lane].w / 2 + 22 ? lanes[s.lane].name : '' }
+        return { home: villa, express, fleet: [...villa.fleet, ...central.buses], start, look: heading, parked, props, carts, crowd: 30, cows: 3, net, pads, area: { parts: EDGES.map((e) => ({ x0: e.x0 + 28, x1: e.x1 - 28, z0: e.z0 + 28, z1: e.z1 - 28 })), west }, land: landAt, built, ways: new Ways(net), named: data.places.map((p) => ({ name: p.name, at: new THREE.Vector3(p.x / 10, 0, p.z / 10) })), spot: parking, route, update, moveOn, smash, fallen: [...fallen, ...flat], rail, data, street, next: (p, yaw) => ahead(meet, street(p), p, yaw), signs, signsOf, shoreFar, night, sight }
     }
 }
 
