@@ -3,7 +3,8 @@ import { RAPIER, GROUP, damp } from './physics.ts'
 import { Batch, join, painted, WHITE, type Piece } from './mesh.ts'
 import { paint } from './props.ts'
 import type { CityData } from './city.ts'
-import { fillRooms, roomAt, type Lists } from './rooms.ts'
+import { makeStove } from './kitchen.ts'
+import { BEDS, STOVE, fillRooms, roomAt, type Lists } from './rooms.ts'
 
 /**
  * The Golden Villa, across Marine Drive from the taxi stand. Its measures are those of the 3D model it was made from (Golden_Villa.glb),
@@ -168,8 +169,11 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
     const pools = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2), shine, 12); [[-3.3, 11.2, 4], [3.3, 11.2, 4], [-3.3, 16.9, 4.5], [3.3, 16.9, 4.5], [-3.3, 22.6, 4], [3.3, 22.6, 4], [-14.5, 13.5, 7.5], [14.5, 12.2, 6.5], [-18, -18.5, 5], [-6, -18.5, 5.5], [6, -18.5, 5.5], [17, -18.5, 5.5]].forEach(([x, z, r], i) => pools.setMatrixAt(i, new THREE.Matrix4().makeScale(r, 1, r).setPosition(x, 0.16 + i * 0.004, z))); pools.computeBoundingSphere(); all.add(pools)
     const spin = fans.map((p) => { const o = new THREE.Mesh(join(wing), home); o.position.set(...p); all.add(o); return o }), own = { value: 0 }; let skin: THREE.Material | null = null
     const local = (p: THREE.Vector3) => { const q = into(p.x, p.z); return { x: q.x, y: (p.y - KERB) / K, z: q.z } }, roof = (r: string) => r === 'Terrace' || r === 'Balcony' || !r
+    const beds = BEDS.map(({ x, z, turn, w }) => { const at = (a: number, h: number, b: number) => villaAt(x + (a * Math.cos(turn) + b * Math.sin(turn)) / K, U + h / K, z + (b * Math.cos(turn) - a * Math.sin(turn)) / K); return { lie: at(w / 4, 0.7, 2.04), middle: at(0, 0.6, 1.05), side: at(w / 2 + 0.55, 0.02, 1.35), yaw: YAW + turn, wide: w } })
+    const pans = makeStove(() => glowing(strength)); pans.root.position.set(STOVE.x, STOVE.y, STOVE.z); pans.root.scale.setScalar(1 / K); all.add(pans.root)
+    const stove = { top: villaAt(STOVE.x - 0.2 / K, STOVE.y, STOVE.z), stand: villaAt(STOVE.x - 0.24 / K, G, STOVE.z + 0.72 / K), yaw: YAW + Math.PI, show: pans.show }
     return {
-        fleet,
+        fleet, beds, stove, door: { at: villaAt(0, 0.15, 15.5), yaw: YAW + Math.PI }, // where a game begins: on the path, looking at the house
         night(k: number) { strength.value = 0.2 + k * 0.32; strings.emissiveIntensity = 0.15 + k * 2.2; globes.emissiveIntensity = 0.25 + k * 2.6; pond.emissiveIntensity = k * 0.45; pad.material.emissiveIntensity = k * 0.5; shine.opacity = k * 0.8; shine.visible = k > 0.02 },
         /** The room these feet are in; nothing outside. */
         room(p: THREE.Vector3) { const q = local(p); return q.y < 3 && q.z > BACK && q.z < DEEP && Math.abs(q.x) < SIDE ? 'Garage' : roomAt(q.x, q.y, q.z) },

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { STEP } from './physics.ts'
 import { Person, seated, type Look } from './person.ts'
 import { Vehicle, type Kind } from './vehicle.ts'
+import { GOOD_SLEEP } from './modes.ts'
 import type { Stop } from './ways.ts'
 import type { Game, Walker } from './game.ts'
 
@@ -64,7 +65,7 @@ export class Jobs {
 
     private next() {
         const { game } = this, n = this.now!; n.at++; const s = n.m.steps[n.at]
-        if (!s) { game.paid(n.m.pay, n.fare ? 'Taxi fare' : n.m.title); game.noise('cash', game.me.centre()); this.news = { title: n.fare ? 'Fare paid' : 'Job done', text: `₹${n.m.pay}`, good: true }; this.lines.length = 0; this.say(n.m.end); if (!n.fare) this.done++; this.end(); game.changed = true; if (this.done === MISSIONS.length && !n.fare) this.say([K, 'The stand is safe, and half of it is yours. The city always needs a taxi: go and find passengers.']); return }
+        if (!s) { game.paid(n.m.pay, n.fare ? 'Taxi fare' : n.m.title); game.noise('cash', game.me.centre()); const more = n.fare && game.rested ? GOOD_SLEEP : 0; if (more) { game.rested = false; game.paid(more, 'Good sleep') } this.news = { title: n.fare ? 'Fare paid' : 'Job done', text: `₹${n.m.pay}${more ? ` and ₹${more} more: you slept well` : ''}`, good: true }; this.lines.length = 0; this.say(n.m.end); if (!n.fare) this.done++; this.end(); game.changed = true; if (this.done === MISSIONS.length && !n.fare) this.say([K, 'The stand is safe, and half of it is yours. The city always needs a taxi: go and find passengers.']); return }
         if (s.say) { this.lines.length = 0; this.say(s.say) } n.hits = 0; this.goal = s.do === 'go' ? this.stop(s.to) : null
         if (s.do === 'go' && s.board) { this.guest.stow(); this.dress(s.board); this.guest.back(this.goal!.kerb); this.guest.yaw = this.goal!.yaw - Math.PI / 2 }
         if (s.do === 'lose' && game.police!.heat < s.heat) game.police!.crime(s.heat - game.police!.heat)

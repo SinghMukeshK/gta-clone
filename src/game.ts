@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import { RAPIER, GROUP, GRAVITY, STEP } from './physics.ts'
+import { RAPIER, GROUP, GRAVITY, STEP, clamp } from './physics.ts'
 import { Person, seated, type Look } from './person.ts'
 import { Vehicle, type Kind, type Order } from './vehicle.ts'
-import { MODES, type Mode, type Rules } from './modes.ts'
+import { GOOD_SLEEP, MODES, type Mode, type Rules } from './modes.ts'
 import { Aircraft, type Bounds } from './aircraft.ts'
 import { Traffic, type Net, type Thing } from './traffic.ts'
 import { Cow } from './cow.ts'
@@ -15,6 +15,7 @@ import type { Prop } from './props.ts'
 import type { Rail } from './rail.ts'
 import { CAST, type Who } from './looks.ts'
 import type { Express } from './express.ts'
+import { Cooking, DISHES, GOODS, MOST, firstFood, type Good } from './kitchen.ts'
 
 /** x: right, z: forwards, as the camera sees it. The others are true for the step in which the key went down. */
 export type Input = { x: number; z: number; yaw: number; run: boolean; drift: boolean; jump: boolean; punch: boolean; use: boolean; flop: boolean; horn: boolean; /** up 1, down -1: for flying */ lift: number }
@@ -22,12 +23,16 @@ export const idle = (): Input => ({ x: 0, z: 0, yaw: 0, run: false, drift: false
 
 /** Where the game happens: the test block, or the city. */
 export type Route = { points: THREE.Vector3[]; loop: boolean; along: number }
+/** lie: where the feet of a sleeper are. side: where one stands up again. yaw: the way the feet point. */
+export type Bed = { lie: THREE.Vector3; middle: THREE.Vector3; side: THREE.Vector3; yaw: number; wide: number }
+/** A night, in seconds: lying down, the next morning while it is dark, the light again, getting up, on one's feet. */
+export const NIGHT = { down: 0.9, dark: 1.1, dawn: 2.6, light: 4.6, up: 5.7, end: 6.5 }
 export type Place = {
     start: THREE.Vector3; look: number; parked: { kind: Kind; at: THREE.Vector3; yaw: number }[]; props: Prop[]; carts: Prop[][]; /** those with a place of their own: in the garage of the villa, and the buses at the station */ fleet?: { kind: Kind; at: THREE.Vector3; yaw: number; colour: number }[]; crowd: number; cows: number
     /** The streets to drive on; without them there is no traffic. */
     net?: Net; ways?: Ways; named?: { name: string; at: THREE.Vector3 }[]
     /** The villa: its rooms, and what moves in them. */
-    home?: { room(p: THREE.Vector3): string; under(p: THREE.Vector3): boolean; live(feet: THREE.Vector3, body: THREE.Mesh, dt: number): void }
+    home?: { door: { at: THREE.Vector3; yaw: number }; room(p: THREE.Vector3): string; under(p: THREE.Vector3): boolean; beds: Bed[]; stove: { top: THREE.Vector3; stand: THREE.Vector3; yaw: number; show(cook: Cooking | null, dt: number): void }; live(feet: THREE.Vector3, body: THREE.Mesh, dt: number): void }
     /** The local trains. */
     rail?: Rail
     /** the long-distance trains at the station, for the map */ express?: { trains: Express[]; at(p: { x: number; z: number }): Express | null; draw(): void; places(): number[][] }
@@ -58,12 +63,19 @@ const LOOKS: Look[] = [
     { skin: 0x8a5a38, shirt: 0x7a3f8f, trousers: 0x27324a, hair: 0x15110f, beard: 0.6, long: true }, { skin: 0x8f5f3e, shirt: 0xe8d3a0, trousers: 0x2456a0, hair: 0x15110f, saree: true, trim: 0xe9e6df }, { skin: 0x7d5233, shirt: 0xa9743b, trousers: 0x4a4038, hair: 0x15110f, moustache: true, kurta: true },
 ]
 const DRIVERS = LOOKS.filter((l) => !l.saree && !l.jacket)
-const V = () => new THREE.Vector3()
+const V = () => new THREE.Vector3(), smooth = (v: number) => { const k = clamp(v, 0, 1); return k * k * (3 - 2 * k) }
 
 export class Game {
     world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 })
     props: Prop[]; place: Place; me: Person; cars: Vehicle[]; car: Vehicle; walkers: Walker[] = []; cows: Cow[] = []; traffic: Traffic | null = null; police: Police | null = null; jobs: Jobs | null = null
     aircraft: Aircraft[] = []; notice = '' // notice: something to tell the player
+    /** The night in the bed: how long it has gone on. */
+    sleeper: { bed: Bed; t: number; from: THREE.Vector3; yaw: number } | null = null
+    rested = false; morning = false // rested: slept, and no fare since. morning: true when the clock has to go on to the next one
+    /** What is at home to cook with, and for how many hours the last meal still gives strength: one runs faster then. */
+    food = firstFood(); fed = 0; cook: Cooking | null = null; private heard = 0
+    /** The list that is open: what the cart sells, or what can be cooked. */
+    list: 'cart' | 'stove' | null = null
     money = 0; changed = false // changed: there is something to save
     /** What came in and went out, newest first. */
     book: { what: string; sum: number }[] = []
@@ -119,10 +131,10 @@ export class Game {
     }
     get rules(): Rules { return MODES[this.mode] }
     /** Another way to play: a job in progress is put back, to be started again later. */
-    setMode(mode: Mode) { if (mode === this.mode) return; this.mode = mode; this.jobs?.drop(); if (!this.rules.police) this.police?.clear() }
+    setMode(mode: Mode) { if (mode === this.mode) return; this.rise(); this.list = this.cook = null; this.me.doing = ''; this.mode = mode; this.jobs?.drop(); if (!this.rules.police) this.police?.clear() }
     /** At the wheel of one of these at once; false when there is no room for it. */
     startIn(kind: Order) {
-        const { me, place } = this; if (this.driving && this.car.kind === kind) return true; this.alight(place.start.clone())
+        const { me, place } = this; if (this.driving && this.car.kind === kind) return true; this.rise(); this.alight(place.start.clone())
         if (this.flying) { const v = this.flying, down = place.land?.(v.body.translation()) || place.start; v.goHome(); this.driving = false; me.root.scale.setScalar(1); me.stepOut(down.clone(), me.yaw) }
         else if (this.driving) { const v = this.car; v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); this.driving = false; me.root.scale.setScalar(1); me.stepOut(me.freeSpot(v.point(v.spec.door, 0, v.spec.seat[2])), v.yaw()) }
         else if (me.state !== 'up') { const at = me.centre().clone(); me.stow(); me.back(at) }
@@ -185,7 +197,10 @@ export class Game {
         for (const c of this.cows) if (c.step(me.centre()) && me.state === 'up') { const d = me.pos.clone().sub(c.pos()).setY(0).normalize(); me.knock(d.multiplyScalar(6.5).setY(4)); this.shake = 0.8; this.noise('thud', me.centre()) }
         const auto = this.car
         if (input.horn && this.driving) { if (auto.parts.flash) auto.siren = !auto.siren; else this.beep(auto); for (const w of this.walkers) { const d = w.who.pos.clone().sub(auto.body.translation() as THREE.Vector3), f = auto.velocity().setY(0); if (d.length() < 14 && d.normalize().dot(f.normalize()) > 0.6) w.scared = Math.max(w.scared, 0.8) } }
-        if (this.train) { const t = this.train; t.drive(input.z); this.ride(); if (t.say) { this.notice = t.say; t.say = '' } if (input.horn) this.noise('train', me.centre(), 5); for (const { who } of this.folk()) if (t.hits(who)) this.noise('thud', who.centre(), 1.2) }
+        if (this.list && !(this.list === 'cart' ? this.canBuy() : this.canCook())) this.list = null
+        if (this.sleeper) this.dream()
+        else if (this.cook) this.atStove(input)
+        else if (this.train) { const t = this.train; t.drive(input.z); this.ride(); if (t.say) { this.notice = t.say; t.say = '' } if (input.horn) this.noise('train', me.centre(), 5); for (const { who } of this.folk()) if (t.hits(who)) this.noise('thud', who.centre(), 1.2) }
         else if (this.flying) this.flying.fly(input.z, -input.x, input.lift); else if (this.driving) auto.drive(input.z, -input.x, input.drift); else this.onFoot(input)
         for (const w of this.walkers) this.stroll(w)
         this.police?.step(); this.jobs?.step()
@@ -264,7 +279,7 @@ export class Game {
     /** Straight to a point of the map: on foot, in the same vehicle on the nearest street, or in the air above it. False where nobody can be. */
     goTo(to: { x: number; z: number }) {
         const { me, place, traffic: t } = this, from = this.below(), at = place.land?.(to); if (!at) { place.update(from, true); return false }
-        this.alight(at.clone())
+        this.rise(); this.alight(at.clone())
         if (this.flying?.broken) { const v = this.flying; v.leave(); this.driving = false; me.root.scale.setScalar(1); me.stepOut(at.clone(), me.yaw) } // the wreck stays behind
         const own = this.driving ? this.car : null, air = this.flying, far = at.distanceTo(from) > 150
         if (air) { const p = air.body.translation(); air.body.setTranslation({ x: at.x, y: Math.max(p.y, 75), z: at.z }, true); air.track.save(); air.track.save(); this.seat() }
@@ -302,7 +317,7 @@ export class Game {
         const me = this.me
         if (input.flop && me.state === 'up') { me.knock(me.vel.clone().multiplyScalar(1.15).setY(2.5)); return }
         const want = V().set(-input.x, 0, input.z); if (want.lengthSq() > 1) want.normalize()
-        want.applyAxisAngle(new THREE.Vector3(0, 1, 0), input.yaw).multiplyScalar(input.run ? this.perks.has('RUSH') ? 12 : 6.6 : 3)
+        want.applyAxisAngle(new THREE.Vector3(0, 1, 0), input.yaw).multiplyScalar(input.run ? this.perks.has('RUSH') ? 12 : this.fed > 0 ? 8 : 6.6 : 3)
         // A jump still counts just after leaving an edge, or when pressed just before landing.
         this.hopLeft = me.grounded ? 0.1 : this.hopLeft - STEP; this.jumpAsked = input.jump ? 0.12 : this.jumpAsked - STEP
         const jump = this.jumpAsked > 0 && this.hopLeft > 0; if (jump) this.jumpAsked = this.hopLeft = 0
@@ -367,11 +382,73 @@ export class Game {
     /** Out of the train, here; it goes back to the station when nobody is near. */
     private alight(at: THREE.Vector3, yaw = this.me.yaw) { const t = this.train; if (!t) return; t.speed = 0; this.train = null; this.me.root.visible = true; this.me.stepOut(at, yaw) }
 
+    /** The bed beside the player. */
+    canSleep() { const { me, place } = this; return me.state === 'up' && !this.driving && place.home?.beds.find((b) => {
+        const x = me.pos.x - b.middle.x, z = me.pos.z - b.middle.z, s = Math.sin(b.yaw), c = Math.cos(b.yaw)
+        return Math.abs(b.side.y - me.pos.y) < 0.6 && Math.hypot(Math.max(0, Math.abs(x * s + z * c) - 1.05), Math.max(0, Math.abs(x * c - z * s) - b.wide / 2)) < 1.1
+    }) || null }
+    private sleep(bed: Bed) {
+        if (this.police?.stars) { this.notice = 'Not while the police are after you'; return } if (this.jobs?.now) { this.notice = 'Finish the job first'; return }
+        this.sleeper = { bed, t: 0, from: this.me.pos.clone(), yaw: this.me.yaw }; this.me.ride(); this.me.lying = true; this.settle(0)
+    }
+    /** A step of the night; whatever keys are pressed. */
+    private dream() {
+        const s = this.sleeper!, was = s.t, at = (t: number) => was < t && s.t >= t; s.t += STEP
+        if (at(NIGHT.dawn)) { this.morning = this.changed = true; if (this.rules.hour === null) this.rested = true } // an evening in Relax is only for fun
+        for (const t of [3.1, 3.9, 4.7]) if (at(t)) this.noise('alarm', this.me.centre())
+        if (s.t >= NIGHT.end) { this.rise(); this.notice = this.rested ? `Good morning! Your next taxi fare pays ₹${GOOD_SLEEP} more` : 'Good morning!' } else this.settle(s.t)
+    }
+    /** Puts the model where it is at this time of the night: on its way into the bed, in it, or out of it. */
+    private settle(t: number) {
+        const { bed, from, yaw } = this.sleeper!, late = t > NIGHT.dawn, k = smooth(t / NIGHT.down) * (1 - smooth((t - NIGHT.up) / (NIGHT.end - NIGHT.up))), r = this.me.root
+        r.position.lerpVectors(late ? bed.side : from, bed.lie, k); r.quaternion.setFromEuler(new THREE.Euler(0, late ? bed.yaw : yaw, 0)).slerp(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, bed.yaw, 0, 'YXZ')), k)
+    }
+    /** How dark it is before the eyes of the sleeper, 0 to 1. */
+    get veil() { const t = this.sleeper?.t; return t === undefined ? 0 : t < NIGHT.dawn ? smooth((t - NIGHT.dark) / 1) : 1 - smooth((t - NIGHT.light) / 1) }
+    /** Out of the bed, also in the middle of the night. */
+    private rise() { const s = this.sleeper; if (!s) return; this.sleeper = null; this.me.lying = false; this.me.stepOut(s.bed.side.clone(), s.bed.yaw) }
+
+    /** The stove, when the player stands at it. */
+    canCook() { const { me } = this, s = this.place.home?.stove; return !!s && me.state === 'up' && !this.driving && Math.hypot(s.stand.x - me.pos.x, s.stand.z - me.pos.z) < 1.1 && Math.abs(s.stand.y - me.pos.y) < 0.6 }
+    /** A street cart beside the player that stands on its wheels; a vehicle that is closer comes first, unless one is buying already. */
+    canBuy() {
+        const { me } = this; if (me.state !== 'up' || this.driving || this.train) return false
+        const gaps = this.place.carts.filter((c) => c[0].mesh.visible && c[0].track.p1.y > 0.2 && new THREE.Vector3(0, 1, 0).applyQuaternion(c[0].track.q1).y > 0.85).map((c) => Math.hypot(c[0].track.p1.x - me.pos.x, c[0].track.p1.z - me.pos.z) - 0.75), gap = Math.min(99, ...gaps)
+        const v = gap < 1.2 && Math.abs(me.pos.y) < 1 && this.list !== 'cart' ? this.canRide() : null; return gap < 1.2 && Math.abs(me.pos.y) < 1 && !(v && v.gap(me.pos) < gap)
+    }
+    /** An evening in Relax is only for fun: nothing is used up, and nothing is gained. */
+    private get forFun() { return this.rules.hour !== null }
+    /** The lines of the open list. */
+    offers(): { name: string; about: string; ok: boolean }[] {
+        if (this.list === 'cart') return (Object.keys(GOODS) as Good[]).map((k) => { const g = GOODS[k], n = this.food[k]; return { name: `${g.name} ₹${g.price}`, about: n >= MOST ? 'The fridge is full' : this.money < g.price ? 'Not enough money' : `${n} at home`, ok: n < MOST && this.money >= g.price } })
+        return DISHES.map((d) => { const n = this.food[d.needs], ok = this.forFun || n > 0; return { name: d.name, about: ok ? `Uses ${GOODS[d.needs].name.toLowerCase()}${this.forFun ? '' : ` (${n} at home)`}` : `No ${GOODS[d.needs].name.toLowerCase()}: buy some at a street cart`, ok } })
+    }
+    /** A line of the list was picked. */
+    pick(i: number) {
+        const o = this.list && this.offers()[i]; if (!o || !o.ok) return
+        if (this.list === 'cart') { const k = (Object.keys(GOODS) as Good[])[i]; this.food[k]++; this.paid(-GOODS[k].price, `${GOODS[k].name} from a cart`); this.noise('cash', this.me.centre(), 0.7); return }
+        const s = this.place.home!.stove; this.list = null; this.cook = new Cooking(DISHES[i]); this.me.vel.set(0, 0, 0); this.me.place(new THREE.Vector3(s.stand.x, this.me.pos.y, s.stand.z)); this.me.yaw = s.yaw
+    }
+    /** A step in the kitchen. Who walks away, or is taken away, leaves the food as it was. */
+    private atStove(input: Input) {
+        const c = this.cook!, { me } = this, s = this.place.home!.stove, stop = (why = '') => { this.cook = null; me.doing = ''; if (why) this.notice = why }
+        if (me.state !== 'up' || Math.hypot(s.stand.x - me.pos.x, s.stand.z - me.pos.z) > 1) { stop(); if (me.state === 'up') this.onFoot(input); return }
+        c.away = (input.x || input.z) && c.phase !== 'eat' ? c.away + STEP : 0; if (c.away > 0.5) return stop('You left the stove. Nothing is used up')
+        me.yaw = s.yaw; me.walk(V()); me.doing = c.phase === 'eat' ? 'eat' : c.phase === 'cook' ? 'cook' : ''
+        if ((this.heard += STEP) > 0.3) { this.heard = 0; if (c.step?.sizzles) this.noise('sizzle', me.centre(), 0.8); if (c.lit && c.at >= c.dish.poured || c.phase === 'served') this.burst('steam', s.top.clone().setY(s.top.y + 0.2), V(), c.phase === 'served' ? 0.12 : 0.22) }
+        if (!c.pass(STEP)) return
+        const more = !this.forFun; stop(more ? `${c.perfect ? 'Delicious!' : 'Not bad.'} You run faster for ${c.hours} hours` : c.perfect ? 'Delicious!' : 'Not bad'); this.noise('bell', me.centre())
+        if (more) { this.food[c.dish.needs] = Math.max(0, this.food[c.dish.needs] - 1); this.fed = Math.max(this.fed, c.hours); this.changed = true }
+    }
+
     private use() {
-        const me = this.me
+        const me = this.me; if (this.sleeper) return
+        if (this.cook) { const n = this.cook.act(); if (n) this.noise(n, me.centre()); return } if (this.list) { this.list = null; return }
         if (this.train) { const t = this.train; if (Math.abs(t.speed) > 0.3) { this.notice = 'Stop the train first'; return } const at = t.door(); if (!at) { this.notice = 'You can get out only at a platform'; return } this.alight(me.freeSpot(at.setY(at.y + 0.1)), t.tip().yaw); this.noise('door', at); return }
         if (this.jobs?.canTalk()) return this.jobs.begin()
         if (!this.driving) {
+            const bed = this.canSleep(); if (bed) return this.sleep(bed)
+            if (this.canCook()) { this.list = 'stove'; return } if (this.canBuy()) { this.list = 'cart'; return }
             const v = this.canRide(); if (!v) { const t = this.canBoard(); if (t) this.board(t); return }
             this.car = v; if (v.up() < 0.6) { v.setUpright(); return }
             if (v.driver) this.pullOut(v)
@@ -469,18 +546,22 @@ export class Game {
     /** The police have the player: a fine, and out again at Azad Maidan. */
     caught() {
         const { me, place, police, jobs } = this, fine = Math.min(this.money, 50 + police!.stars * 100), k = place.ways!.stop('', place.named!.find((n) => n.name === 'Azad Maidan')!.at)
-        this.alight(k.kerb); this.driving = false; me.stow(); me.root.scale.setScalar(1); me.back(k.kerb); me.yaw = k.yaw; place.update(k.kerb, true); police!.clear(); for (const v of this.aircraft) v.leave(); this.paid(-fine, 'Police: caught')
+        this.rise(); this.alight(k.kerb); this.driving = false; me.stow(); me.root.scale.setScalar(1); me.back(k.kerb); me.yaw = k.yaw; place.update(k.kerb, true); police!.clear(); for (const v of this.aircraft) v.leave(); this.paid(-fine, 'Police: caught')
         jobs!.fail('The police caught you.'); jobs!.news = { title: 'Caught', text: fine ? `Fine ₹${fine}. Let out at Azad Maidan.` : 'Nothing in your pockets. Let out at Azad Maidan.', good: false }; this.noise('fail', me.centre())
     }
     /** Settles it with an officer on the spot. */
     pay() { const p = this.police?.price() || 0; if (!p || this.money < p) return; this.paid(-p, 'Police: fine settled'); this.police!.calm(); this.jobs!.news = { title: 'Settled', text: `Fine ₹${p}`, good: true }; this.noise('cash', this.me.centre()) }
     /** To the taxi stand, with a clean record. */
     toStand() { this.police?.clear(); if (this.me.state === 'down') { this.me.stow(); this.me.back(this.place.start) } this.reset() }
+    /** Where a game begins: in front of the player's own house, or at the stand where there is no house. */
+    get door() { return this.place.home?.door || { at: this.place.start, yaw: this.place.look } }
+    /** Home, with a clean record. */
+    toHome() { this.toStand(); const { at, yaw } = this.door; this.me.place(at); this.me.yaw = yaw; this.place.update(at, true); this.world.step() }
 
     /** Back to the start; things that were pushed about go back to their places. */
     reset() {
         const none = { x: 0, y: 0, z: 0 }, { me, place } = this
-        this.alight(place.start.clone()); this.driving = false; me.root.scale.setScalar(1); if (me.state === 'riding') me.stepOut(place.start.clone(), place.look); if (me.state === 'up') { me.place(place.start); me.vel.set(0, 0, 0) }
+        this.rise(); this.alight(place.start.clone()); this.driving = false; me.root.scale.setScalar(1); if (me.state === 'riding') me.stepOut(place.start.clone(), place.look); if (me.state === 'up') { me.place(place.start); me.vel.set(0, 0, 0) }
         place.update(place.start, true)
         for (const v of this.aircraft) v.goHome()
         const first = this.cars[0], spot = place.parked[0]; if (!first.driver) first.park(spot.at, spot.yaw)
@@ -490,7 +571,7 @@ export class Game {
     draw(a: number, dt: number) {
         this.place.rail?.draw(this.me.centre()); this.place.express?.draw()
         if (this.heads !== this.perks.has('HEAD') || this.heads) { this.heads = this.perks.has('HEAD'); for (const p of [this.me, ...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) p.joint.head.scale.setScalar(this.heads ? 2.4 : 1) }
-        for (const o of this.cars) o.draw(a); this.me.astride = this.car.kind === 'bike'; this.me.draw(a, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
+        for (const o of this.cars) o.draw(a); this.me.astride = this.car.kind === 'bike'; this.me.draw(a, dt); if (this.sleeper) this.settle(this.sleeper.t + a * STEP); this.place.home?.stove.show(this.cook, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
         if (this.driving) { this.me.root.scale.setScalar(this.car.spec.size); this.me.root.position.copy(this.car.parts.root.position).add(new THREE.Vector3(...this.car.spec.seat).applyQuaternion(this.car.parts.root.quaternion)); this.me.root.quaternion.copy(this.car.parts.root.quaternion) }
         for (const p of this.props) p.track.read(a, p.mesh.position, p.mesh.quaternion)
         for (const p of this.place.fallen || []) if (p.mesh.visible) p.track.read(a, p.mesh.position, p.mesh.quaternion)

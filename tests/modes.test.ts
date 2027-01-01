@@ -14,7 +14,7 @@ before(() => RAPIER.init())
 const city = () => new Game(new THREE.Scene(), buildCity(data)), run = (g: Game, s: number) => { for (let i = 0; i < s * 60; i++) g.step(idle()) }
 
 test('what was kept comes back; old and broken ones too', () => {
-    const s = { money: 320, done: 2, day: 4, hour: 21.5, mode: 'drive', car: 'bike', who: 'riya', book: [{ what: 'Taxi fare', sum: 120 }] }; assert.deepEqual(read(JSON.stringify(s), 6), s)
+    const s = { money: 320, done: 2, day: 4, hour: 21.5, mode: 'drive', car: 'bike', who: 'riya', rested: true, food: { milk: 2, veg: 0, eggs: 9 }, fed: 3.5, book: [{ what: 'Taxi fare', sum: 120 }] }; assert.deepEqual(read(JSON.stringify(s), 6), s)
     assert.deepEqual(read('{"money":150,"done":1}', 6), { ...blank(), money: 150, done: 1 }, 'from before there were modes')
     for (const none of [null, '', '{}', 'x{', '[]', 'null', '3']) assert.equal(read(none, 6), null)
     assert.deepEqual(read('{"money":-5,"done":99,"day":0,"hour":24,"mode":"toString","car":"heli"}', 6), { ...blank(), done: 6 })

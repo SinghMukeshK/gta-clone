@@ -9,3 +9,4 @@ export const MODES = {
 export type Rules = { name: string; text: string; police: boolean; damage: boolean; jobs: 'lead' | 'ask' | 'none'; fares: boolean; hour: number | null }
 export type Mode = keyof typeof MODES
 export const isMode = (m: unknown): m is Mode => typeof m === 'string' && Object.hasOwn(MODES, m)
+export const GOOD_SLEEP = 50 // what the next taxi fare pays more after a night's sleep

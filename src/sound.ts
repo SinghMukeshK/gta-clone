@@ -1,6 +1,6 @@
 import type { Kind } from './vehicle.ts'
 
-export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell'
+export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell' | 'alarm' | 'sizzle' | 'flame' | 'clink'
 type Hum = { osc: OscillatorNode; sub: OscillatorNode; gain: GainNode; filter: BiquadFilterNode; pan: StereoPannerNode }
 const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], suv: [36, 3.6], sport: [50, 4.2], cop: [44, 4], ambulance: [36, 3.4], truck: [24, 2.6], bike: [72, 5.5], heli: [62, 0.5], plane: [74, 1.7] } // pitch at rest, and what each m/s adds
 
@@ -51,6 +51,10 @@ export class Sound {
         else if (what === 'horn') { for (const [a, l] of [[0, 0.16], [0.22, 0.3]]) for (const f of [410, 515]) this.tone('square', f * high, f * high, l, 0.075 * v, t + a, 2200, side) }
         else if (what === 'train') for (const f of [311, 370, 466]) this.tone('sawtooth', f, f * 0.985, 1.1, 0.075 * v, t, 1500, side)
         else if (what === 'bell') for (const f of [1180, 1770]) this.tone('sine', f, f * 0.995, 0.28, 0.06 * v, t, 0, side)
+        else if (what === 'sizzle') this.burst(5200, 0.5, 0.05 * v, side, 'highpass')
+        else if (what === 'flame') { this.burst(2400, 0.06, 0.16 * v, side, 'bandpass'); this.burst(420, 0.4, 0.22 * v, side) }
+        else if (what === 'clink') this.tone('triangle', 2500, 2350, 0.09, 0.07 * v, t, 0, side)
+        else if (what === 'alarm') for (let i = 0; i < 4; i++) this.tone('square', 1180, 1180, 0.07, 0.05 * v, t + i * 0.11, 3200, side)
         else if (what === 'moo') { this.tone('sawtooth', 128, 176, 0.45, 0.22 * v, t, 620, side); this.tone('sawtooth', 176, 108, 0.95, 0.26 * v, t + 0.4, 520, side) }
         else if (what === 'step') this.burst(700, 0.05, 0.05 * v, side)
         else if (what === 'jump') this.burst(500, 0.07, 0.12 * v, side)
