@@ -28,7 +28,24 @@ test('up the stairs to the bedrooms, the bathroom and the balcony', () => {
     for (let i = 0; i < 180; i++) { const to = villaAt(0, 0, 20); g.step({ ...idle(), z: 1, yaw: Math.atan2(to.x - g.me.pos.x, to.z - g.me.pos.z) }) } assert.equal(g.place.home!.room(g.me.pos), 'Balcony', 'the rail holds')
 })
 
+test('the wings: theatre, gym, games and music downstairs, and the rooms above them', () => {
+    const g = city(-6, -3); walk(g, [[-12, -3, 'Living room'], [-14.6, -3, 'Home theatre'], [-14.6, -6.5, 'Gym'], [-14.6, -3], [-12, -3], [-6, -3], [0, -2], [6.2, 0.5, 'Dining room'], [6.2, 3.2], [10.5, 3.2], [12, 1.5, 'Dining room'], [14, 1.5, 'Games room'], [14, -3], [14.6, -6.5, 'Music room']])
+    const u = city(-6.3, -2.4, 4.9); walk(u, [[-6.3, 2.2, 'Bedroom'], [-11.5, 2.9, 'Bedroom'], [-14.5, 2.9, 'Children’s room'], [-14.6, -3], [-14.6, -6, 'Play room']])
+    const e = city(6.4, 2.6, 4.9); walk(e, [[11.5, 2.6, 'Guest room'], [14.3, 2.6, 'Study'], [15, -3], [14.6, -6, 'Guest bathroom']])
+})
+
+test('the second floor: hall, two bedrooms, bathroom, pooja room, balcony and the decks on the wings', () => {
+    const g = city(2, -6, 4.8), y = villaAt(0, 9.3, 0).y; walk(g, [[2.6, -9.2, 'Library'], [11.4, -9.2, 'Stairs']]); assert.ok(Math.abs(g.me.pos.y - y) < 0.1, `${g.me.pos.y}`)
+    walk(g, [[11.4, -6.4, 'Stairs'], [2.5, -6], [2.5, -3.2, 'Family hall'], [-2, -3.2], [-2, -6.5, 'Pooja room'], [-2, -3.2], [-6, -2.4, 'Master bedroom'], [-6, 0.8], [-11.6, 0.8], [-11.6, -6, 'Master bathroom'], [-11.6, 1.5], [-15.5, 1.5, 'Roof deck']]); assert.ok(!g.place.home!.under(g.me.pos)); assert.ok(Math.abs(g.me.pos.y - y) < 0.15)
+    walk(g, [[-11.6, 1.5], [-6, 0.8], [-6, -2.4], [0, -2.6], [0, 4.5], [0, 7, 'Balcony'], [0, 4.5], [0, -2.6], [6, -2.4, 'Sunset bedroom'], [6, 1.2], [11.6, 1.5], [15.5, 1.5, 'Roof deck']])
+    for (let i = 0; i < 240; i++) { const to = villaAt(40, 0, 1.5); g.step({ ...idle(), z: 1, yaw: Math.atan2(to.x - g.me.pos.x, to.z - g.me.pos.z) }) } assert.equal(g.place.home!.room(g.me.pos), 'Roof deck', 'the wall around it holds')
+})
+
+test('from the house into the garage, and out by its side door', () => {
+    const g = city(2.3, -6.5); walk(g, [[2.3, -9, 'Stairs'], [2.3, -12, 'Garage']]); assert.ok(g.place.home!.under(g.me.pos)); walk(g, [[20, -12.5, 'Garage'], [22.15, -12.2], [22.15, -8, '']])
+})
+
 test('on up to the terrace, to the helipad, and all the way down again', () => {
-    const g = city(2, -6, 4.8); walk(g, [[2.6, -9.2, 'Library'], [11.4, -9.2, 'Garden room']]); assert.ok(Math.abs(g.me.pos.y - villaAt(0, 9.3, 0).y) < 0.1, `${g.me.pos.y}`)
-    walk(g, [[11.2, -6.8], [7.5, -6], [7, -1.5, 'Garden room'], [7, 1.3, 'Terrace'], [1.9, 1.5, 'Terrace'], [-4, 0.5, 'Terrace'], [1.9, 1.5], [7, 1], [7, -1.5], [7.5, -6], [11.2, -6.8], [11.5, -9.2], [2.6, -9.2, 'Library'], [2, -6], [11.4, -6.4], [11.5, -9.2], [2.6, -9.2, 'Stairs']]); assert.ok(g.me.pos.y < 0.6, `down again: ${g.me.pos.y}`)
+    const g = city(2, -6, 9.5); walk(g, [[2.6, -9.2, 'Stairs'], [11.4, -9.2, 'Garden room']]); assert.ok(Math.abs(g.me.pos.y - villaAt(0, 13.98, 0).y) < 0.1, `${g.me.pos.y}`)
+    walk(g, [[11.2, -6.8], [7.5, -6], [7, -1.5, 'Garden room'], [7, 1.3, 'Terrace'], [1.9, 1.5, 'Terrace'], [-4, 0.5, 'Terrace'], [1.9, 1.5], [7, 1], [7, -1.5], [7.5, -6], [11.2, -6.8], [11.5, -9.2], [2.6, -9.2, 'Stairs'], [2, -6], [11.4, -6.4], [11.5, -9.2], [2.6, -9.2, 'Library'], [2, -6], [11.4, -6.4], [11.5, -9.2], [2.6, -9.2, 'Stairs']]); assert.ok(g.me.pos.y < 0.6, `down again: ${g.me.pos.y}`)
 })

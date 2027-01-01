@@ -64,8 +64,9 @@ export class Person {
     vel = new THREE.Vector3(); yaw = 0; grounded = true
     astride = false // rides with the legs on both sides, as on a bike
     state: 'up' | 'down' | 'rising' | 'riding' = 'up'
-    doing: '' | 'cook' | 'eat' = '' // what the hands do while standing
+    doing: '' | 'cook' | 'eat' | 'sit' | 'type' | 'fix' | 'pray' | 'train' | 'talk' = '' // what the hands do while standing, or on a chair
     lying = false // on a bed; the state is 'riding' then, as nobody bumps into who lies there
+    depth = 0 // of the water around the feet
     sure = false // cheat code: jumps high, and always lands on the feet
     landing = 0 // speed of the last landing, for the camera
     private rag: Partial<Record<Part, Track>> | null = null
@@ -94,6 +95,11 @@ export class Person {
         this.pos.copy(at); this.last.copy(at)
         this.body.setTranslation({ x: at.x, y: at.y + MIDDLE, z: at.z }, true); this.body.setNextKinematicTranslation({ x: at.x, y: at.y + MIDDLE, z: at.z })
     }
+
+    /** Whether the water carries this person. */
+    get swims() { return this.depth > 0.75 }
+    /** surface: how high the water stands here; null on dry land. Water breaks a fall. */
+    wade(surface: number | null) { this.depth = surface === null ? 0 : Math.max(0, surface - this.pos.y); if (this.depth > 0.2) this.vel.y = Math.max(this.vel.y, -2.5) }
 
     /** One step on foot. want: speed over the ground. */
     walk(want: THREE.Vector3, jump = false) {
@@ -158,7 +164,7 @@ export class Person {
     /** Where the person is now, also while lying down. */
     centre(out = new THREE.Vector3()) {
         if (this.rag) return out.copy(this.rag.hips!.body.translation() as THREE.Vector3)
-        if (this.state === 'riding') return out.copy(this.root.position)
+        if (this.state === 'riding' && (this.lying || !this.doing)) return out.copy(this.root.position)
         return out.copy(this.pos).setY(this.pos.y + 0.9)
     }
 
@@ -202,6 +208,13 @@ export class Person {
     ride() { this.state = 'riding'; this.capsule.setEnabled(false); this.vel.set(0, 0, 0) }
     stepOut(at: THREE.Vector3, yaw: number) { this.state = 'up'; this.capsule.setEnabled(true); this.place(at); this.yaw = yaw; this.grounded = true }
 
+    /** Goes along a way that is known to be free, or stands there; somebody else knows where. */
+    carry(at: THREE.Vector3, yaw: number, speed: number) { if (this.state !== 'up') { this.state = 'up'; this.lying = false; this.capsule.setEnabled(true) } this.last.copy(this.pos); this.pos.copy(at); this.yaw = yaw; this.vel.set(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed); this.grounded = true; this.body.setNextKinematicTranslation({ x: at.x, y: at.y + MIDDLE, z: at.z }) }
+    /** On a chair, or in a bed: root is where the model stands, which is below the floor for somebody who sits. */
+    rest(root: THREE.Vector3, turn: THREE.Quaternion, doing: Person['doing'], lying = false, floor = root) { this.ride(); this.lying = lying; this.doing = doing; this.root.position.copy(root); this.root.quaternion.copy(turn); this.pos.copy(floor); this.last.copy(floor) }
+    /** Up from there. */
+    stand(at: THREE.Vector3, yaw: number) { this.lying = false; this.doing = ''; this.stepOut(at, yaw) }
+
     /** Puts the model on the loose bodies. */
     private pose(a: number) {
         const p = new THREE.Vector3(), q = new THREE.Quaternion(), above = new THREE.Quaternion()
@@ -229,7 +242,15 @@ export class Person {
         } else if (riding) {
             high = 0.92; const bike = this.astride; to('hips', bike ? 0.15 : 0); to('spine', bike ? 0.5 : 0.08); to('head', bike ? -0.45 : 0)
             if (bike) for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -1.3, s * 0.4); to(`shin${n}`, 1.75); to(`arm${n}`, -1.35, s * 0.1); to(`fore${n}`, -0.3) } else
-            for (const n of ['L', 'R'] as const) { to(`leg${n}`, -1.45, n === 'L' ? 0.15 : -0.15); to(`shin${n}`, 1.35); to(`arm${n}`, -0.95, n === 'L' ? 0.1 : -0.1); to(`fore${n}`, -0.35) }
+            for (const n of ['L', 'R'] as const) {
+                const s = n === 'L' ? 1 : -1, d = this.doing; to(`leg${n}`, -1.45, s * 0.15); to(`shin${n}`, 1.35); if (d && n === 'L') this.beat += dt; const b = this.beat
+                if (d === 'type') { to(`arm${n}`, -0.62 + Math.sin(b * 17 + s) * 0.03, s * 0.1); to(`fore${n}`, -0.95 + Math.sin(b * 23 + s * 2) * 0.07) }
+                else if (d === 'eat' && n === 'R') { const up = 0.5 - 0.5 * Math.cos(b * 2.6); to('armR', -0.62 - up * 0.3, 0.2 * up); to('foreR', -0.9 - up * 1.35) }
+                else if (d) { to(`arm${n}`, -0.42, s * 0.05); to(`fore${n}`, -0.72, 0, -s * 0.25) } else { to(`arm${n}`, -0.95, s * 0.1); to(`fore${n}`, -0.35) }
+            }
+        } else if (this.swims) { // crawling along at the surface, or standing and paddling
+            this.beat += dt; const b = this.beat, on = speed > 0.5, side = (n: 'L' | 'R') => n === 'L' ? 1 : -1; high = on ? this.depth - 0.1 : 0.92; to('hips', on ? 1.38 : 0.05, 0, on ? Math.sin(b * 4) * 0.16 : 0); to('spine', on ? 0.05 : 0.08); to('head', on ? -0.75 : 0)
+            for (const n of ['L', 'R'] as const) { const s = side(n), a = b * 4 + (s > 0 ? Math.PI : 0); if (on) { to(`arm${n}`, -a, 0, s * 0.12); to(`fore${n}`, -0.35 - 0.4 * Math.max(0, Math.sin(a))); to(`leg${n}`, Math.sin(b * 11) * s * 0.28); to(`shin${n}`, 0.18 + Math.max(0, -Math.sin(b * 11) * s) * 0.35) } else { to(`arm${n}`, -0.5 + Math.sin(b * 3) * 0.25, 0, s * (0.95 + Math.cos(b * 3) * 0.2)); to(`fore${n}`, -0.5); to(`leg${n}`, -0.15 + Math.sin(b * 3 + s) * 0.2, 0, s * 0.1); to(`shin${n}`, 0.35) } }
         } else if (!this.grounded) {
             to('hips', 0.1); to('spine', 0.15); to('head', 0); to('legL', -0.9); to('shinL', 1.2); to('legR', 0.15); to('shinR', 0.7)
             to('armL', -0.5, 0, 0.9); to('armR', -0.5, 0, -0.9); to('foreL', -0.6); to('foreR', -0.6)
@@ -243,6 +264,9 @@ export class Person {
                 const side = n === 'L' ? 1 : -1
                 if (hit && this.fist === n) { to(`arm${n}`, -1.55, 0, 0); to(`fore${n}`, 0) }
                 else if (guard) { to(`arm${n}`, -0.7, 0, side * 0.15); to(`fore${n}`, -1.9) }
+                else if (this.doing === 'pray') { to(`arm${n}`, -0.62, -side * 0.32); to(`fore${n}`, -1.75, 0, -side * 0.25) }
+                else if (this.doing === 'train') { if (n === 'L') this.beat += dt; const up = 0.5 - 0.5 * Math.cos(this.beat * 3 + side); to(`arm${n}`, -0.15, 0, side * 0.12); to(`fore${n}`, -0.35 - up * 1.8) }
+                else if (this.doing === 'fix' || this.doing === 'talk') { if (n === 'R') { this.beat += dt; const b = this.beat, up = this.doing === 'fix' ? Math.max(0, Math.sin(b * 7)) : 0.5 + 0.5 * Math.sin(b * 3.2); to('armR', -0.85 - up * (this.doing === 'fix' ? 0.55 : 0.1)); to('foreR', -0.6 - up * 0.9) } else if (this.doing === 'fix') { to('armL', -0.95, -0.15); to('foreL', -0.7) } else { to('armL', 0, 0, 0.09); to('foreL', -0.2) } }
                 else if (this.doing && n === 'R') { this.beat += dt; const b = this.beat; if (this.doing === 'cook') { to('armR', -0.95 + Math.sin(b * 5) * 0.06, 0.1 + Math.cos(b * 5) * 0.1); to('foreR', -0.75) } else { const up = 0.5 - 0.5 * Math.cos(b * 5.2); to('armR', -0.75 - up * 0.35, 0.25 * up); to('foreR', -0.8 - up * 1.75) } }
                 else if (this.doing === 'cook') { to('armL', -0.75, -0.1); to('foreL', -0.9) }
                 else { to(`arm${n}`, side * s * 0.8 * swing, 0, side * 0.09); to(`fore${n}`, -0.18 - run * 1.25) }

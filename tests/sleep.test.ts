@@ -13,12 +13,12 @@ const data: CityData = JSON.parse(fs.readFileSync(new URL('../public/city.json',
 before(() => RAPIER.init())
 const run = (g: Game, s: number) => { for (let i = 0; i < Math.round(s * 60); i++) g.step(idle()) }, press = (g: Game) => g.step({ ...idle(), use: true })
 /** In the villa, on the upper floor at this place. */
-const at = (x: number, z: number) => { const g = new Game(new THREE.Scene(), buildCity(data)); g.place.update(villaAt(0, 0, 0), true); g.world.step(); g.me.place(villaAt(x, 4.7, z)); run(g, 0.4); return g }
+const at = (x: number, z: number, y = 4.62) => { const g = new Game(new THREE.Scene(), buildCity(data)); g.place.update(villaAt(0, 0, 0), true); g.world.step(); g.me.place(villaAt(x, y + 0.08, z)); run(g, 0.4); return g }
 
-for (const [room, x, z] of [['Bedroom', -9.3, -2.4], ['Guest room', 9.5, 1.4]] as const) test(`a night in the bed: ${room}`, () => {
-    const g = at(x, z), home = g.place.home!; assert.equal(home.room(g.me.pos), room); const bed = g.canSleep(); assert.ok(bed, 'beside the bed')
+for (const [room, x, z, y] of [['Bedroom', -9.3, -2.4, 4.62], ['Guest room', 9.5, 1.4, 4.62], ['Master bedroom', -6.6, -1.9, 9.3], ['Sunset bedroom', 6.8, -1.9, 9.3], ['Children’s room', -17, 0.4, 4.62]] as const) test(`a night in the bed: ${room}`, () => {
+    const g = at(x, z, y), home = g.place.home!; assert.equal(home.room(g.me.pos), room); const bed = g.canSleep(); assert.ok(bed, 'beside the bed')
     press(g); assert.ok(g.sleeper); assert.equal(g.canSleep(), null); run(g, 1); assert.ok(g.veil < 0.1)
-    g.draw(1, 0.5); g.me.root.updateMatrixWorld(true); const head = g.me.joint.head.getWorldPosition(new THREE.Vector3()), hips = g.me.joint.hips.getWorldPosition(new THREE.Vector3()), floor = villaAt(0, 4.62, 0).y
+    g.draw(1, 0.5); g.me.root.updateMatrixWorld(true); const head = g.me.joint.head.getWorldPosition(new THREE.Vector3()), hips = g.me.joint.hips.getWorldPosition(new THREE.Vector3()), floor = villaAt(0, y, 0).y
     for (const p of [head, hips]) assert.ok(p.y > floor + 0.5 && p.y < floor + 0.95, `lies on the mattress: ${p.y - floor}`); assert.ok(head.distanceTo(bed.lie) > 1.3); assert.ok(Math.hypot(head.x - bed.middle.x, head.z - bed.middle.z) < 1)
     const up = new THREE.Vector3(0, 0, 1).applyQuaternion(g.me.root.quaternion); assert.ok(up.y > 0.99, 'on the back')
     run(g, 1.3); assert.ok(g.veil > 0.99, `dark ${g.veil}`); assert.ok(!g.morning); run(g, 0.5); assert.ok(g.morning && g.changed && g.rested)

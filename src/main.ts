@@ -48,13 +48,13 @@ async function main() {
     const { jobs, police } = game
     let now = 0, fresh = true // fresh: no way to play chosen yet since the page was opened
     const time = new Days(), past = read(store.get('progress'), MISSIONS.length), known = past || blank(); let live = false // live: there is something to keep
-    game.money = known.money; game.book = known.book; game.rested = known.rested; game.food = known.food; game.fed = known.fed; if (jobs) jobs.done = known.done; time.begin(known.hour, known.day); let last = known.car, mode = known.mode, there = !!past, savedAt = 0
-    const save = () => { if (!live) return; savedAt = now; there = true; store.set('progress', JSON.stringify({ money: game.money, done: jobs?.done || 0, ...time.real, mode, car: last, who: game.who, rested: game.rested, food: game.food, fed: game.fed, book: game.book })) }
+    game.money = known.money; game.book = known.book; game.rested = known.rested; game.food = known.food; game.fed = known.fed; game.desk = known.desk; game.dress(known.wear); game.changed = false; game.dentOne(); if (jobs) jobs.done = known.done; time.begin(known.hour, known.day); let last = known.car, mode = known.mode, there = !!past, savedAt = 0
+    const save = () => { if (!live) return; savedAt = now; there = true; store.set('progress', JSON.stringify({ money: game.money, done: jobs?.done || 0, ...time.real, mode, car: last, who: game.who, wear: game.wear, desk: game.desk, rested: game.rested, food: game.food, fed: game.fed, book: game.book })) }
     addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save() })
     const saved = () => there ? `Day ${time.real.day}\n₹${game.money.toLocaleString('en-IN')}` : ''
     const home = new Home({
         play: (m, kind) => void start(m, kind), leave: () => location.reload(),
-        fresh() { game.money = 0; game.book = []; game.rested = false; game.food = firstFood(); game.fed = 0; fireworks.stop(); if (jobs) { jobs.done = 0; jobs.fail(''); jobs.news = null; jobs.failed = false } game.perks.clear(); game.toHome(); yaw = game.door.yaw; time.begin(); mode = 'missions'; last = 'taxi'; fresh = true; live = there = false; store.set('progress', '{}') },
+        fresh() { game.money = 0; game.book = []; game.rested = false; game.food = firstFood(); game.fed = 0; game.desk = { day: 0, done: 0 }; game.dress(''); fireworks.stop(); if (jobs) { jobs.done = 0; jobs.fail(''); jobs.news = null; jobs.failed = false } game.perks.clear(); game.toHome(); yaw = game.door.yaw; time.begin(); mode = 'missions'; last = 'taxi'; fresh = true; live = there = false; store.set('progress', '{}') },
         become: (who) => become(who),
         bring(kind) { const g = game.deliver(kind); game.draw(1, 0.001); return g ? null : game.driving && game.car.kind === kind ? 'You are already in it.' : 'No free kerb for it here. Try another one, or play and call it from another street.' },
     })
@@ -93,8 +93,10 @@ async function main() {
     function press(code: string) {
         const e = { code }; if (code === 'Pause') return pause(); if (game.sleeper && code !== 'KeyN') return; if (code === 'Phone') return ring(!phone.open); if (code === 'KeyM') return showMap(true); if (code === 'Punch') { input.punch = true; return }
         keys.add(e.code); if (taps[e.code]) input[taps[e.code]] = true
-        const line = /^(?:Digit|Numpad)([1-3])$/.exec(code); if (line) { game.pick(+line[1] - 1); return }
+        const line = /^(?:Digit|Numpad)([1-6])$/.exec(code); if (line) { game.pick(+line[1] - 1); return }
         if (e.code === 'Backspace') { if (police?.stars) tell('Not while the police are after you'); else { jobs?.fail('You left it.'); if (jobs) jobs.failed = false; game.toHome(); yaw = game.door.yaw } }
+        if (e.code === 'KeyC' && game.driving && !game.train) { view = (view + 1) % VIEWS.length; yaw = game.car.yaw(); tell(`View: ${VIEWS[view].name}`) }
+        if (e.code === 'KeyL' && game.driving && !game.flying) { lights = !lights; tell(lights ? 'Headlights on' : 'Headlights as needed') }
         if (e.code === 'KeyF') game.pay()
         if (e.code === 'KeyQ') { always(!running); tell(running ? 'Run mode on: hold Shift to walk' : 'Run mode off: hold Shift to run') }
         if (e.code === 'Enter') jobs?.retry()
@@ -111,6 +113,7 @@ async function main() {
     /** Thumbs or keys: whatever was used last. */
     const touch = new Touch($('touch'), { press, release: (code) => keys.delete(code), look })
     function thumbs(on: boolean) { if (touch.on === on && document.body.classList.contains('touch') === on) return; touch.on = on; touch.letGo(); document.body.classList.toggle('touch', on) }
+    const steering = [...document.querySelectorAll<HTMLButtonElement>('#steering button')], steer = (by: string) => { store.set('steering', by); touch.steer(by as 'arrows' | 'stick'); for (const b of steering) b.setAttribute('aria-pressed', String(b.dataset.steer === by)) }; for (const b of steering) b.onclick = () => steer(b.dataset.steer!); steer(store.get('steering') === 'stick' ? 'stick' : 'arrows')
     const upright = () => touch.on && innerHeight > innerWidth
     addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') thumbs(true) }, true); thumbs(matchMedia('(pointer: coarse)').matches)
     $('hint').onclick = () => { if (order) press(order) }; $('closer').onclick = () => closer(!map!.closer); $('shut').onclick = () => { showMap(false); void grab() }
@@ -206,7 +209,7 @@ async function main() {
         const change = !!to && to !== mode; if (!fresh && !change && !kind) return // on as before
         if (to) mode = to; if (kind) last = kind; game.setMode(mode); if (fresh || change) time.enter(mode); const at = mode === 'drive' ? game.startIn(last) : true; fresh = false
         yaw = facing(); planned = named = -9; looked = now; tell(at ? { roam: 'Free roam: the city is yours', missions: 'Missions: see what Shanti Kaki has for you', drive: 'W and S to drive, A and D to steer', relax: 'Relax: a quiet evening, no police, no jobs' }[mode] : 'No free kerb for it here: take it from another street')
-        if (mode === 'drive' && at && touch.on) tell('Stick to steer, Gas and Brake on the right')
+        if (mode === 'drive' && at && touch.on) tell(`${touch.by} to steer, Gas and Brake on the right`)
     }
     async function start(to?: Mode, kind?: Order) {
         sound.start()
@@ -219,29 +222,32 @@ async function main() {
     }
 
     // Camera: behind the player, never inside a wall
+    const VIEWS = [{ name: 'behind', far: 1 }, { name: 'further back', far: 1.7 }, { name: 'from the bonnet', far: 0 }]; let view = 0, lights = false // lights: switched on by hand, also by day
     const aim = game.door.at.clone(), target = new THREE.Vector3(), back = new THREE.Vector3(); let far = 4.5, fov = 62, end = 0 // end: which cab of the train was used in the last picture
     function follow(dt: number) {
         const { me, car, driving, train } = game, cab = train?.tip(), night = game.sleeper
         if (night && now - looked > 1.1) { yaw = turnTo(yaw, night.bed.yaw + Math.PI, 3, dt); pitch = damp(pitch, 0.5, 3, dt) } // from the foot of the bed
+        const sat = game.sat, dressing = game.list === 'wardrobe', fixing = game.chore?.kind === 'repair'; if (now - looked > 1.1 && (sat || dressing || fixing)) { yaw = turnTo(yaw, me.yaw + (dressing ? Math.PI : sat ? sat.pc >= 0 ? 0.55 : 0 : 0.8), 4, dt); pitch = damp(pitch, dressing ? 0.1 : sat ? 0.25 : 0.3, 4, dt) } // at the screen, into the face, over the shoulder
         const stove = game.cook && place?.home?.stove; if (stove && now - looked > 1.1) { yaw = turnTo(yaw, stove.yaw + 0.75, 4, dt); pitch = damp(pitch, 0.62, 4, dt) } // over the shoulder
         if (train && cab) { if (end !== train.cab) { if (end) yaw = cab.yaw; end = train.cab } target.set(cab.x - Math.sin(cab.yaw) * 3, 5.2, cab.z - Math.cos(cab.yaw) * 3); if (now - looked > 1.1 && Math.abs(train.speed) > 1) { yaw = turnTo(yaw, cab.yaw, 2.6, dt); pitch = damp(pitch, 0.16, 2, dt) } } else end = 0
-        if (train) { /* above the cab */ } else if (driving) { target.copy(car.parts.root.position).y += car.spec.eye; if (now - looked > 1.1 && Math.abs(car.speed) > 1.5) { yaw = turnTo(yaw, car.yaw() + (car.speed < -1.5 && !game.flying ? Math.PI : 0), 2.6, dt); pitch = damp(pitch, 0.24, 2, dt) } }
+        if (train) { /* above the cab */ } else if (driving) { target.copy(car.parts.root.position).y += car.spec.eye; if (now - looked > 1.1 && Math.abs(car.speed) > 1.5) { yaw = turnTo(yaw, car.yaw() + (car.speed < -1.5 && !game.flying && VIEWS[view].far ? Math.PI : 0), 2.6, dt); pitch = damp(pitch, 0.24, 2, dt) } }
         else if (night) target.copy(night.bed.middle).y += 0.4 + 0.9 * clamp((night.t - NIGHT.up) / (NIGHT.end - NIGHT.up), 0, 1)
         else if (stove) target.copy(stove.top).y += 0.12
         else if (me.state === 'down') target.copy(me.joint.hips.getWorldPosition(target)).y += 0.6
-        else { target.copy(me.root.position).y += 1.5 }
+        else if (sat) target.copy(me.pos).y += sat.pc >= 0 ? 1.15 : 1.5
+        else { target.copy(me.root.position).y += dressing ? 1.05 : 1.5 }
         const k = 1 - Math.exp(-(me.state === 'down' ? 9 : 24) * dt); aim.lerp(target, k); if (aim.distanceTo(target) > 8) aim.copy(target)
         back.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch))
-        const want = train ? 22 : driving ? car.spec.far : stove ? 1.55 : place?.home?.under(me.pos) ? 2.7 : 4.3, wall = game.world.castShape(aim, { x: 0, y: 0, z: 0, w: 1 }, back, new RAPIER.Ball(0.25), 0, train ? 0.01 : want, true, undefined, GROUP.onlyWorld)
+        const bonnet = driving && !train && !game.flying && !VIEWS[view].far, want = train ? 22 : driving ? car.spec.far * (VIEWS[view].far || 1) : stove ? 1.55 : sat ? sat.pc >= 0 ? 1.15 : 1.7 : dressing ? 2.5 : place?.home?.under(me.pos) ? 2.7 : 4.3, wall = game.world.castShape(aim, { x: 0, y: 0, z: 0, w: 1 }, back, new RAPIER.Ball(0.25), 0, train ? 0.01 : want, true, undefined, GROUP.onlyWorld)
         const free = wall && !train ? Math.max(0.6, wall.time_of_impact) : want; far = free < far ? free : damp(far, free, 5, dt)
         camera.position.copy(aim).addScaledVector(back, far)
         me.root.visible = !train && (far > 1 || driving) // not a screen full of head when standing at a wall
         const s = game.shake * game.shake * 0.35; game.shake = Math.max(0, game.shake - dt * 2.2)
-        camera.position.x += Math.sin(now * 71) * s; camera.position.y = Math.max(0.25, camera.position.y + Math.sin(now * 93) * s); camera.lookAt(aim)
+        camera.position.x += Math.sin(now * 71) * s; camera.position.y = Math.max(0.25, camera.position.y + Math.sin(now * 93) * s); if (bonnet) { const h = car.spec.half, q = car.spec.cabin; camera.position.copy(car.point(0, h[1] + (q.half[2] > h[2] * 0.8 ? q.at[1] : 0.42), q.half[2] > h[2] * 0.8 ? h[2] + 0.1 : h[2] * 0.5)); camera.lookAt(car.point(Math.sin(yaw - car.yaw()) * 20, h[1] - (pitch - 0.24) * 16, Math.cos(yaw - car.yaw()) * 20 + h[2])) } else camera.lookAt(aim)
         const quick = train ? Math.abs(train.speed) / 45 : driving ? Math.min(1.1, Math.abs(car.speed) / 20) : Math.max(0, Math.hypot(me.vel.x, me.vel.z) - 3.5) / 9
         fov = damp(fov, 62 + quick * 16, 5, dt); camera.fov = fov; camera.updateProjectionMatrix()
-        const dark = darkness(time.hour); sky.set(time.hour, aim, camera.position); place?.night(dark, time.hour); vehicleLights(dark)
-        beams.intensity = train ? dark * 260 : driving ? dark * 90 : 0; if (train && cab) { const s = Math.sin(cab.yaw), c = Math.cos(cab.yaw); beams.position.set(cab.x + s * 0.5, 3, cab.z + c * 0.5); beams.target.position.set(cab.x + s * 24, 0, cab.z + c * 24) } else if (driving) { beams.position.copy(car.point(0, 0.4, car.spec.half[2])); beams.target.position.copy(car.point(0, -0.6, car.spec.half[2] + 14)) }
+        const dark = darkness(time.hour); sky.set(time.hour, aim, camera.position); place?.night(dark, time.hour); vehicleLights(driving && lights ? Math.max(dark, 0.45) : dark); $('lights').classList.toggle('lit', lights || dark > 0.3)
+        beams.intensity = train ? dark * 260 : driving ? Math.max(dark, lights ? 0.5 : 0) * 90 : 0; if (train && cab) { const s = Math.sin(cab.yaw), c = Math.cos(cab.yaw); beams.position.set(cab.x + s * 0.5, 3, cab.z + c * 0.5); beams.target.position.set(cab.x + s * 24, 0, cab.z + c * 24) } else if (driving) { beams.position.copy(car.point(0, 0.4, car.spec.half[2])); beams.target.position.copy(car.point(0, -0.6, car.spec.half[2] + 14)) }
     }
 
     /** The view of the home page: behind the player, who looks at the house. */
@@ -252,17 +258,18 @@ async function main() {
     }
 
     const hint = $('hint'), speed = $('speed'), number = speed.querySelector('span')!; let begun = 0, named = 0, zoom = 0.95, note = '', noteEnds = 0, order = '' // order: the key that the hint asks for
+    $('ticks').innerHTML = Array.from({ length: 11 }, (_, i) => `<path d="M50 5v${i % 5 ? 5 : 9}" transform="rotate(${i * 24 - 120} 50 50)"/>`).join('')
     const tell = (text: string) => { note = text; noteEnds = now + 1.8 }
     function hud() {
-        const cook = game.cook, bed = game.canSleep(), stand = !game.list && !cook && game.canCook(), cart = !game.list && game.canBuy(), near = game.driving || game.train || bed || cook || game.list || stand || cart ? null : game.canRide(), train = game.train, board = near || game.train ? null : game.canBoard(), fine = police?.price() || 0, air = game.flying, say = cook ? cook.press ? `E: ${cook.press}` : '' : game.list ? '' : now < noteEnds ? note : train ? Math.abs(train.speed) < 0.3 && train.door() ? 'E: get out on the platform' : now - begun < 12 ? 'W to go, S to brake, H for the horn. Standing still, S takes you to the cab at the other end.' : '' : air?.broken ? (air.landed ? 'E: get out of the wreck' : 'Hold on') : air ? (air.turned ? 'The city ends here' : now - begun < 9 ? air.kind === 'heli' ? 'Space up, Shift down, W and S forwards and back, A and D to turn. Land to get out.' : 'Hold W for speed, then Space to climb. Shift down, S slower, A and D to turn. Land to get out.' : '') : fine ? (game.money >= fine ? `F: settle it with the officer for ₹${fine}` : '') : jobs?.failed && !jobs.now ? 'Enter: try the job again' : jobs?.canTalk() ? 'E: talk to Shanti Kaki' : bed ? 'E: sleep until 6:30 am' : stand ? 'E: cook something' : cart ? 'E: buy food' : game.driving ? (now - begun < 5 ? `W and S to drive, A and D to steer, Space to drift, H for the ${game.car.parts.flash ? 'siren' : 'horn'}, E to get out` : '')
+        const cook = game.cook || game.chore, sat = game.sat, offer = game.offer(), bed = !offer && !sat && game.canSleep(), stand = !offer && !game.list && !cook && game.canCook(), cart = !offer && !game.list && game.canBuy(), fix = !offer && !bed && !stand && !cart && !cook && !game.list && game.canRepair(), near = game.driving || game.train || offer || sat || fix || bed || cook || game.list || stand || cart ? null : game.canRide(), train = game.train, board = near || game.train ? null : game.canBoard(), fine = police?.price() || 0, air = game.flying, say = cook ? cook.press ? `E: ${cook.press}` : '' : game.list ? '' : now < noteEnds ? note : train ? Math.abs(train.speed) < 0.3 && train.door() ? 'E: get out on the platform' : now - begun < 12 ? 'W to go, S to brake, H for the horn. Standing still, S takes you to the cab at the other end.' : '' : air?.broken ? (air.landed ? 'E: get out of the wreck' : 'Hold on') : air ? (air.turned ? 'The city ends here' : now - begun < 9 ? air.kind === 'heli' ? 'Space up, Shift down, W and S forwards and back, A and D to turn. Land to get out.' : 'Hold W for speed, then Space to climb. Shift down, S slower, A and D to turn. Land to get out.' : '') : fine ? (game.money >= fine ? `F: settle it with the officer for ₹${fine}` : '') : jobs?.failed && !jobs.now ? 'Enter: try the job again' : jobs?.canTalk() ? 'E: talk to Shanti Kaki' : sat ? 'E: stand up' : offer ? `E: ${offer.say}` : fix ? `E: repair the ${fix.spec.name}` : bed ? 'E: sleep until 6:30 am' : stand ? 'E: cook something' : cart ? 'E: buy food' : game.driving ? (now - begun < 5 ? `W and S to drive, A and D to steer, Space to drift, H for the ${game.car.parts.flash ? 'siren' : 'horn'}, E to get out` : '')
             : near ? (near.up() < 0.6 ? `E: put the ${near.spec.name} back on its wheels` : `E: take the ${near.spec.name}`) : board ? `E: drive the ${board.name}` : ''
         if (!game.driving && !train) begun = now
         if (game.notice) { tell(game.notice); noteEnds = now + Math.max(1.8, game.notice.length * 0.07); game.notice = '' }
         const thumb = touch.on, key = /^(E|F|Enter): /.exec(say); order = key ? { E: 'KeyE', F: 'KeyF', Enter: 'Enter' }[key[1]]! : ''
-        let text = !thumb ? say : key ? say.slice(key[0].length).replace(/^./, (c) => c.toUpperCase()) : now >= noteEnds && now - begun < 9 && game.driving && !air?.turned && !air?.broken ? air ? air.kind === 'heli' ? 'Up and Down to climb and sink, the stick to fly. Land to get out.' : 'Push the stick forwards for speed, then Up to climb. Land to get out.' : now - begun < 5 ? 'Stick to steer, Gas and Brake on the right' : '' : say
+        let text = !thumb ? say : key ? say.slice(key[0].length).replace(/^./, (c) => c.toUpperCase()) : now >= noteEnds && now - begun < 9 && game.driving && !air?.turned && !air?.broken ? air ? air.kind === 'heli' ? 'Up and Down to climb and sink, the stick to fly. Land to get out.' : 'Push the stick forwards for speed, then Up to climb. Land to get out.' : now - begun < 5 ? `${touch.by} to steer, Gas and Brake on the right` : '' : say
         if (thumb && (train || / train |cab|station/.test(text))) text = text.replace('W to go, S to brake, H for the horn.', 'Gas to go, Brake to stop.').replace('press E', 'tap Get out').replace('tap Get out to get out', 'tap Get out').replace('press S', 'tap Brake').replace('S takes you', 'Brake takes you').replace('W to go', 'Gas to go').trim()
         if (hint.textContent !== text) { hint.textContent = text; hint.hidden = !text } hint.classList.toggle('tap', thumb && !!order)
-        if (thumb) touch.show(train ? 'train' : air ? 'fly' : game.driving ? 'drive' : 'foot', game.driving || train ? 'Get out' : board ? 'Drive' : near ? near.up() < 0.6 ? 'Set up' : 'Get in' : jobs?.canTalk() ? 'Talk' : bed ? 'Sleep' : cook ? cook.short : stand ? 'Cook' : cart ? 'Buy' : '')
+        if (thumb) touch.show(train ? 'train' : air ? 'fly' : game.driving ? 'drive' : 'foot', game.driving || train ? 'Get out' : board ? 'Drive' : near ? near.up() < 0.6 ? 'Set up' : 'Get in' : jobs?.canTalk() ? 'Talk' : sat && !cook ? 'Stand up' : offer ? offer.short : fix ? 'Repair' : bed ? 'Sleep' : cook ? cook.short : stand ? 'Cook' : cart ? 'Buy' : '')
         kitchen()
         if (map) {
             const p = game.me.centre(); zoom = damp(zoom, game.driving || train ? 0.62 : 0.95, 0.05, 1); map.draw(p.x, p.z, yaw, facing(), game.cars.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: { taxi: '#f0b90b', auto: '#f2b705', car: '#ffffff', bus: '#c8321f', jeep: '#2a5cff', suv: '#8fa27a', sport: '#3f7bff', cop: '#ffffff', ambulance: '#ffffff', truck: '#2f7be0', bike: '#ff4a3d', heli: '#7a3f8f', plane: '#7a3f8f' }[v.kind], here: !v.driver })), zoom, way, jobs?.blips(), police?.stars ? police.officers.map((w) => w.who.pos) : [], [...place!.rail!.places(), ...place!.express!.places()])
@@ -270,13 +277,14 @@ async function main() {
         }
         if (jobs) work()
         put('height', air && !air.broken && air.height > 1 ? `${Math.round(air.height)}\u00a0m up` : '')
+        if (thumb && game.driving && !air) { const k = Math.abs(game.car.speed) * 3.6; $('needle').setAttribute('transform', `rotate(${Math.min(1, k / 200) * 240 - 120} 50 50)`); const g = k < 1 ? 'N' : game.car.speed < 0 ? 'R' : String(Math.min(6, 1 + Math.floor(k / 28))); if ($('gear').textContent !== g) $('gear').textContent = g }
         speed.hidden = !game.driving && !train; number.textContent = String(Math.round(Math.abs(train ? train.speed : game.car.speed) * 3.6))
     }
 
     /** The list of a cart or of the kitchen, and the dish on the stove. */
     function kitchen() {
-        const { list, cook } = game, rows = list ? game.offers() : []; $('list').hidden = !list; $('dish').hidden = !cook
-        if (list) { put('listTitle', list === 'cart' ? 'Street cart' : 'What do you want to cook?'); document.querySelectorAll<HTMLButtonElement>('#list [data-pick]').forEach((b, i) => { const o = rows[i]; b.disabled = !o.ok; for (const [q, text] of [['b', o.name], ['small', o.about]]) { const e = b.querySelector(q)!; if (e.textContent !== text) e.textContent = text } }) }
+        const { list } = game, cook = game.cook || game.chore, rows = list ? game.offers() : []; $('list').hidden = !list; $('dish').hidden = !cook
+        if (list) { put('listTitle', { cart: 'Street cart', stove: 'What do you want to cook?', wardrobe: 'What do you want to wear?', tv: 'What is on TV?', desk: 'Work on the computer' }[list]); $('list').classList.toggle('many', rows.length > 3); document.querySelectorAll<HTMLButtonElement>('#list [data-pick]').forEach((b, i) => { const o = rows[i]; b.hidden = !o; if (!o) return; b.disabled = !o.ok; for (const [q, text] of [['b', o.name], ['small', o.about]]) { const e = b.querySelector(q)!; if (e.textContent !== text) e.textContent = text } }) }
         if (!cook) return; const s = cook.step, w = s?.wait
         put('dishTitle', cook.dish.name); put('dishText', s ? s.text + (s.times ? ` ${cook.taps} of ${s.times}` : '') : cook.phase === 'served' ? cook.perfect ? 'Perfect! It smells wonderful.' : 'Ready. It will still taste good.' : ''); put('dishSays', s ? cook.said : '')
         $('heat').hidden = !w; if (w) { const o = $('heat').style; o.setProperty('--a', w[0] / w[2] * 100 + '%'); o.setProperty('--b', w[1] / w[2] * 100 + '%'); o.setProperty('--t', Math.min(1, cook.t / w[2]) * 100 + '%') }
@@ -290,7 +298,7 @@ async function main() {
         let far = 0; for (let i = 1; i < way.length; i++) far += way[i].distanceTo(way[i - 1])
         put('money', '₹' + game.money.toLocaleString('en-IN')); put('stars', s ? '★'.repeat(s) + '☆'.repeat(4 - s) : ''); $('stars').classList.toggle('fading', !!s && !police!.seen)
         put('job', v.title); put('goal', v.goal && v.goal + (far > 40 ? ` · ${Math.round(far / 10) * 10}\u00a0m` : '')); put('left', v.left === null ? '' : `${Math.floor(v.left / 60)}:${String(Math.floor(v.left % 60)).padStart(2, '0')}`); $('left').classList.toggle('late', v.left !== null && v.left < 20)
-        put('who', v.line?.[0] || ''); put('words', v.line?.[1] || ''); $('talk').hidden = !v.line
+        const line = v.line || (game.said && [game.said.who, game.said.words]); put('who', line?.[0] || ''); put('words', line?.[1] || ''); $('talk').hidden = !line
         $('held').hidden = police!.held < 0.05; $('held').style.setProperty('--k', String(Math.min(1, police!.held)))
         if (jobs!.news) { const n = jobs!.news; jobs!.news = null; newsEnds = now + 4; put('newsTitle', n.title); put('newsText', n.text); $('news').classList.toggle('bad', !n.good) } $('news').hidden = now > newsEnds
         pillar.visible = !!t; if (t) { const wide = jobs!.now ? 2.2 : 0.9; pillar.position.set(t.x, 0.1, t.z); pillar.scale.set(wide, 9, wide); pillar.material.opacity = clamp((Math.hypot(t.x - p.x, t.z - p.z) - 2) / 25, 0.1, 0.8); pillar.material.color.set(jobs!.now || t !== jobs!.kaki.pos ? 0x2fd47a : 0xf0793a) }
@@ -316,12 +324,12 @@ async function main() {
             input.run = touch.on ? touch.far > 0.94 : running !== !!held('ShiftLeft', 'ShiftRight'); input.drift = !!held('Space'); input.lift = held('Space') - held('ShiftLeft', 'ShiftRight'); input.yaw = yaw
             if (game.freeze > 0) game.freeze -= dt; else acc += dt
             while (acc >= STEP) { game.step(input); acc -= STEP; input.jump = input.punch = input.use = input.flop = input.horn = false }
-            time.pass(dt * 24 / DAY)
+            time.pass(dt * 24 / DAY + game.skip); if (game.skip) { game.skip = 0; named = -9 } game.clock = time.hour; game.day = time.day
             { const hours = time.real.day * 24 + time.real.hour; game.fed = Math.max(0, game.fed - Math.max(0, hours - eaten)); eaten = hours } // a meal wears off with the day, however it passes
             if (game.sleeper && phone.open) ring(false)
             if (game.morning) { game.morning = false; time.to(ALARM); named = -9; $('nightDay').textContent = time.counts ? `Day ${time.day}` : 'Good morning'; $('nightTime').textContent = clock(time.hour); save() }
             if (now > savedAt + 15) save()
-            game.draw(acc / STEP, dt); follow(dt); place?.home?.live(game.me.pos, game.me.mesh, dt); for (const b of game.bursts) effects.burst(b); game.bursts.length = 0; effects.amount = { light: 0.45, medium: 0.75, high: 1 }[quality.level]; effects.frame(dt, game.cars, aim, renderer.domElement.height / 2 / Math.tan(camera.fov * Math.PI / 360), darkness(time.hour)); fireworks.frame(dt, aim, yaw, renderer.domElement.height / 2 / Math.tan(camera.fov * Math.PI / 360), effects.amount, (at) => game.noise('boom', at, 40)); hud(); hear(dt); if (phone.open) { phone.tick(); if (phone.app === 'camera' && (quality.level !== 'light' || ++turn % 2)) snap(phone.finder, phone.finder.clientWidth, phone.finder.clientHeight) }
+            game.draw(acc / STEP, dt); follow(dt); place?.home?.live(game.driving ? game.me.root.position : game.me.pos, game.me.mesh, dt); for (const b of game.bursts) effects.burst(b); game.bursts.length = 0; effects.amount = { light: 0.45, medium: 0.75, high: 1 }[quality.level]; effects.frame(dt, game.cars, aim, renderer.domElement.height / 2 / Math.tan(camera.fov * Math.PI / 360), darkness(time.hour)); fireworks.frame(dt, aim, yaw, renderer.domElement.height / 2 / Math.tan(camera.fov * Math.PI / 360), effects.amount, (at) => game.noise('boom', at, 40)); hud(); hear(dt); if (phone.open) { phone.tick(); if (phone.app === 'camera' && (quality.level !== 'light' || ++turn % 2)) snap(phone.finder, phone.finder.clientWidth, phone.finder.clientHeight) }
         } else if (home.first && !$('menu').hidden) { // people and traffic are about, but nobody plays yet
             acc += dt; const still = { ...idle(), yaw: game.place.look }; while (acc >= STEP) { game.step(still); acc -= STEP } game.noises.length = game.bursts.length = 0; game.draw(acc / STEP, dt); pose()
         } else { yaw += dt * 0.05; follow(dt) }

@@ -11,7 +11,7 @@ export const MOST = 9 // of each, in the fridge
 export const firstFood = (): Food => ({ milk: 1, veg: 1, eggs: 1 }) // enough to try everything once
 
 /** press: what E does now. short: the same on a button. times: how often. wait: in seconds, the best moment begins, ends, and then it is too late. */
-type Step = { text: string; press: string; short: string; times?: number; wait?: [number, number, number]; sizzles?: true }
+export type Step = { text: string; press: string; short: string; times?: number; wait?: [number, number, number]; sizzles?: true; /** what is heard */ sound?: Noise }
 /** hours: how long it keeps one going when it turned out well. lit, poured: from which step on there is a flame, and something in the pan. */
 export type Dish = { name: string; needs: Good; hours: number; eat: string; short: string; steps: Step[]; lit: number; poured: number }
 export const DISHES: Dish[] = [
@@ -30,14 +30,16 @@ const BITE = 3.2 // how long eating takes
 /** One dish on the stove: which step, how long it has gone on, and how often it was too early or too late. */
 export class Cooking {
     dish: Dish; at = 0; t = 0; taps = 0; slips = 0; said = ''; phase: 'cook' | 'served' | 'eat' | 'done' = 'cook'; away = 0
-    constructor(dish: Dish) { this.dish = dish }
+    private ends: 'served' | 'done'; private late: string
+    /** ends: what comes after the last step. */
+    constructor(dish: Dish, ends: 'served' | 'done' = 'served', late = 'Too late: it got a bit dark.') { this.dish = dish; this.ends = ends; this.late = late }
     get step(): Step | null { return this.phase === 'cook' ? this.dish.steps[this.at] : null }
     get lit() { return this.phase === 'cook' && this.at >= this.dish.lit }
     get perfect() { return !this.slips }
     /** What E does now. */
     get press() { return this.step?.press || (this.phase === 'served' ? this.dish.eat : '') }
     get short() { return this.step?.short || (this.phase === 'served' ? this.dish.short : '') }
-    private next(say = '') { this.said = say; this.t = this.taps = 0; if (++this.at >= this.dish.steps.length) this.phase = 'served' }
+    private next(say = '') { this.said = say; this.t = this.taps = 0; if (++this.at >= this.dish.steps.length) this.phase = this.ends }
     /** E was pressed; gives back what is heard. */
     act(): Noise | null {
         if (this.phase === 'served') { this.phase = 'eat'; this.t = 0; this.said = ''; return 'clink' } const s = this.step; if (!s) return null
@@ -49,8 +51,8 @@ export class Cooking {
     /** True when the last bite is eaten. */
     pass(dt: number) {
         this.t += dt; const s = this.step
-        if (s?.wait && this.t > s.wait[2]) { this.slips++; this.next('Too late: it got a bit dark.') }
-        if (this.phase === 'eat' && this.t > BITE) { this.phase = 'done'; return true } return false
+        if (s?.wait && this.t > s.wait[2]) { this.slips++; this.next(this.late) }
+        if (this.phase === 'eat' && this.t > BITE) { this.phase = 'done' } return this.phase === 'done'
     }
     /** How much of the dish is still there. */
     get left() { return this.phase === 'eat' ? 1 - this.t / BITE : this.phase === 'done' ? 0 : 1 }
