@@ -5,38 +5,21 @@ import type { Kind, Vehicle } from './vehicle.ts'
 import { buildNet } from './traffic.ts'
 import { Ways } from './ways.ts'
 import type { Place, Route } from './game.ts'
+import { Batch, WHITE, type Shape } from './mesh.ts'
+import { Rail } from './rail.ts'
+import { buildCentral } from './central.ts'
 
 /** public/city.json, made by tools/build-city.ts. Numbers are tenths of a metre; a shape is its outline, then its holes. */
-type Ring = number[]; type Shape = Ring[]
+type Ring = number[]
 export type Home = { p: Ring; f: number; s: number; c: string; /** a public building: no shops */ g?: 1 }
 export type Tile = { x: number; z: number; road: Shape[]; paved: Shape[]; green: Shape[]; dirt: Shape[]; ballast: Shape[]; homes: Home[]; things: number[][] }
 export type Road = { p: Ring; w: number; n: string; k: string; two: number; j: number[] }
-export type CityData = { credit: string; tile: number; frame: number[]; shore: Ring; rails: Ring[]; signals: number[][]; places: { name: string; x: number; z: number }[]; roads: Road[]; tiles: Tile[] }
+export type CityData = { credit: string; tile: number; frame: number[]; /** the parts that were mapped */ boxes: number[][]; shore: Ring; /** 1: sand instead of a wall, for each piece of the shore */ beach: number[]; /** the two tracks of the local trains */ lines: Ring[]; platforms: { p: Ring; n: string }[]; /** x, z, direction of the road, its width, which track, both ways */ crossings: number[][]; /** the front of Mumbai Central */ central: number[]; rails: Ring[]; signals: number[][]; places: { name: string; x: number; z: number }[]; roads: Road[]; tiles: Tile[] }
 
 const KERB = 0.14, FLOOR = 3.3, NEAR = 190, V2 = THREE.Vector2
 const UP = new THREE.Vector3(0, 1, 0)
 const around = (r: Ring) => { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return Math.sign(a) || 1 }
 
-/** Collects triangles that share a material. */
-class Batch {
-    pos: number[] = []; nor: number[] = []; uv: number[] = []; col: number[] = []
-    tri(p: number[][], n: number[], uv: number[][], c: THREE.Color) { for (let i = 0; i < 3; i++) { this.pos.push(...p[i]); this.nor.push(...n); this.uv.push(...uv[i]); this.col.push(c.r, c.g, c.b) } }
-    quad(p: number[][], n: number[], uv: number[][], c: THREE.Color) { this.tri([p[0], p[1], p[2]], n, [uv[0], uv[1], uv[2]], c); this.tri([p[0], p[2], p[3]], n, [uv[0], uv[2], uv[3]], c) }
-    /** A flat shape, facing up. k: metres the texture covers. */
-    flat(s: Shape, y: number, k: number, c: THREE.Color) {
-        const pts: number[][] = [], rings = s.map((r) => { const o: THREE.Vector2[] = []; for (let i = 0; i < r.length; i += 2) { o.push(new V2(r[i] / 10, r[i + 1] / 10)); pts.push([r[i] / 10, y, r[i + 1] / 10]) } return o })
-        for (const [a, b, d] of THREE.ShapeUtils.triangulateShape(rings[0], rings.slice(1))) {
-            const A = pts[a], B = pts[b], D = pts[d], up = (B[2] - A[2]) * (D[0] - A[0]) - (B[0] - A[0]) * (D[2] - A[2]) > 0, t = up ? [A, B, D] : [A, D, B]
-            this.tri(t, [0, 1, 0], t.map((p) => [p[0] / k, -p[2] / k]), c)
-        }
-    }
-    mesh(m: THREE.Material, cast = false) {
-        const g = new THREE.BufferGeometry(), f = (a: number[], n: number) => new THREE.Float32BufferAttribute(a, n)
-        g.setAttribute('position', f(this.pos, 3)); g.setAttribute('normal', f(this.nor, 3)); g.setAttribute('uv', f(this.uv, 2)); g.setAttribute('color', f(this.col, 3)); g.computeBoundingSphere()
-        const o = new THREE.Mesh(g, m); o.castShadow = cast; o.receiveShadow = true; o.matrixAutoUpdate = false; return o
-    }
-}
-const WHITE = new THREE.Color(1, 1, 1)
 
 /** Four bays by four floors of wall, for each kind of building; the building's own colour is laid over it. */
 function facades() {
@@ -93,10 +76,10 @@ type Lane = { p: THREE.Vector3[]; w: number; name: string; kind: string }
 type Live = { bodies: RAPIER.RigidBody[]; posts: (RAPIER.Collider | null)[] } // posts: what each street lamp is made of for bumping into
 
 export function buildCity(data: CityData) {
-    return (scene: THREE.Object3D, world: RAPIER.World): Place & { data: CityData; street(p: THREE.Vector3): string; shoreFar(p: THREE.Vector3): number; night(k: number): void; sight(p: THREE.Vector3, far: number): void } => {
+    return (scene: THREE.Object3D, world: RAPIER.World): Place & { data: CityData; street(p: THREE.Vector3): string; shoreFar(p: THREE.Vector3): number; night(k: number, hour?: number): void; sight(p: THREE.Vector3, far: number): void } => {
         const S = data.tile, [x0, z0, x1, z1] = data.frame.map((v) => v / 10)
-        const EDGE = { x0: x0 + 30, z0: z0 + 45, x1: x1 - 18, z1: z1 - 45 } // the last houses stay out of reach, so the city has no visible end
-        const allowed = (x: number, z: number, by = 0) => x > EDGE.x0 + by && x < EDGE.x1 - by && z > EDGE.z0 + by && z < EDGE.z1 - by
+        const whole = data.boxes.map((b) => b.map((v) => v / 10)), EDGES = whole.map(([a, b, c, d]) => ({ x0: a + 30, z0: b + 45, x1: c - 18, z1: d - 45 })) // the last houses stay out of reach, so the city has no visible end
+        const allowed = (x: number, z: number, by = 0) => EDGES.some((e) => x > e.x0 + by && x < e.x1 - by && z > e.z0 + by && z < e.z1 - by)
         const still = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
         const solid = (w: number, h: number, d: number, x: number, y: number, z: number, q = new THREE.Quaternion(), group = GROUP.world) => world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(x, y, z).setRotation(q).setFriction(0.9).setCollisionGroups(group), still)
         const tex = (base: string, dark: number, more?: (c: CanvasRenderingContext2D) => void) => paint(512, 512, (c) => { speckle(c, base, 9000, dark); more?.(c) }, [1, 1])
@@ -127,7 +110,7 @@ export function buildCity(data: CityData) {
         const fronds = (() => { const p: number[] = []; for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), at = (r: number, y: number, w: number) => [c * r - s * w, 7 + y, s * r + c * w]; const A = at(0, 0, 0), B = at(1.3, 0.55, 0.3), C = at(1.3, 0.55, -0.3), D = at(2.7, -0.5, 0); p.push(...A, ...B, ...C, ...B, ...D, ...C) } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.computeVertexNormals(); return g })()
         const bark = std(0x6b4d33), leaf = std(0x5c7a38), palm = new THREE.MeshStandardMaterial({ color: 0x6b8a3c, side: THREE.DoubleSide, roughness: 0.9 }), iron = std(0x4d5254, null, 0.6), bulb = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffdf9a, emissiveIntensity: 0.4 }), black = std(0x1d1e20, null, 0.6)
         const poolGeo = new THREE.CircleGeometry(6.5, 20).rotateX(-Math.PI / 2).translate(0, 0.06, 1.8), pool = new THREE.MeshBasicMaterial({ color: 0xffc36b, transparent: true, opacity: 0, visible: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, map: paint(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 2, 64, 64, 64); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#6a6a6a'); g.addColorStop(1, '#000000'); c.fillStyle = g; c.fillRect(0, 0, 128, 128) }) })
-        const night = (k: number) => { for (const m of walls) m.emissiveIntensity = k * 0.95; shop.emissiveIntensity = k * 0.8; bulb.emissiveIntensity = 0.1 + k * 3; pool.opacity = k * 0.95; pool.visible = k > 0.02 }
+        const night = (k: number, hour = 11) => { rail.night(k); central.night(k); central.time(hour); for (const m of walls) m.emissiveIntensity = k * 0.95; shop.emissiveIntensity = k * 0.8; bulb.emissiveIntensity = 0.1 + k * 3; pool.opacity = k * 0.95; pool.visible = k > 0.02 }
         const many = (g: THREE.BufferGeometry, m: THREE.Material, list: THREE.Matrix4[], cast = true, into: THREE.Object3D = scene) => { if (!list.length) return null; const o = new THREE.InstancedMesh(g, m, list.length); list.forEach((x, i) => o.setMatrixAt(i, x)); o.castShadow = cast; o.receiveShadow = true; o.computeBoundingSphere(); into.add(o); return o }
         const lampsOf = new Map<Tile, { meshes: THREE.InstancedMesh[]; at: THREE.Matrix4[] }>()
         const shown: { t: Tile; here: THREE.Group }[] = []
@@ -157,6 +140,7 @@ export function buildCity(data: CityData) {
             many(trunkGeo, bark, by[0], true, here); many(crown, leaf, by[0], true, here); lampsOf.set(t, { at: by[1], meshes: [many(poleGeo, iron, by[1], true, here), many(armGeo, iron, by[1], false, here), many(lampGeo, bulb, by[1], false, here), many(poolGeo, pool, by[1], false, here)].filter((o) => !!o) }); many(palmGeo, bark, by[2], true, here); many(fronds, palm, by[2], true, here)
         }
 
+        const onRoad = (x: number, z: number) => { const t = tileAt.get(Math.floor(x / S) + ',' + Math.floor(z / S)); return !!t && t.road.some((s) => within(x, z, s[0]) && !s.slice(1).some((h) => within(x, z, h))) }
         // Road paint
         {
             const parts = new Map<string, Batch>(), strip = (x: number, z: number, ux: number, uz: number, len: number, wide: number, y = 0.015) => {
@@ -178,33 +162,49 @@ export function buildCity(data: CityData) {
         }
 
         // Rails
-        { const b = new Batch(), c = new THREE.Color(0.35, 0.32, 0.3); for (const r of data.rails) for (let i = 2; i < r.length; i += 2) { const ax = r[i - 2] / 10, az = r[i - 1] / 10, bx = r[i] / 10, bz = r[i + 1] / 10, len = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / len, nz = (bx - ax) / len; for (const s of [-0.84, 0.84]) { const e = (x: number, z: number, o: number) => [x + nx * o, KERB + 0.1, z + nz * o]; b.quad([e(ax, az, s - 0.05), e(ax, az, s + 0.05), e(bx, bz, s + 0.05), e(bx, bz, s - 0.05)], [0, 1, 0], [[0, 0], [0, 0], [0, 0], [0, 0]], c) } } const m = b.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.35, side: THREE.DoubleSide })); scene.add(m) }
+        { const b = new Batch(), c = new THREE.Color(0.35, 0.32, 0.3), row = (ax: number, az: number, bx: number, bz: number, y: number) => { const len = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / len, nz = (bx - ax) / len; for (const s of [-0.84, 0.84]) { const e = (x: number, z: number, o: number) => [x + nx * o, y, z + nz * o]; b.quad([e(ax, az, s - 0.05), e(ax, az, s + 0.05), e(bx, bz, s + 0.05), e(bx, bz, s - 0.05)], [0, 1, 0], [[0, 0], [0, 0], [0, 0], [0, 0]], c) } }
+            for (const r of data.rails) for (let i = 2; i < r.length; i += 2) { // level with the road where one crosses it
+                const ax = r[i - 2] / 10, az = r[i - 1] / 10, dx = r[i] / 10 - ax, dz = r[i + 1] / 10 - az, n = Math.max(1, Math.round(Math.hypot(dx, dz) / 2.5)), y = (k: number) => onRoad(ax + dx * (k + 0.5) / n, az + dz * (k + 0.5) / n) ? 0.02 : KERB + 0.1
+                for (let k = 0, from = 0, now = y(0); k < n; k++) { const next = k + 1 < n ? y(k + 1) : -1; if (next !== now) { row(ax + dx * from / n, az + dz * from / n, ax + dx * (k + 1) / n, az + dz * (k + 1) / n, now); from = k + 1; now = next } }
+            }
+            const m = b.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.35, side: THREE.DoubleSide })); scene.add(m) }
 
         // The sea, its wall and the stones in front of it
         const shore: THREE.Vector2[] = []; for (let i = 0; i < data.shore.length; i += 2) shore.push(new V2(data.shore[i] / 10, data.shore[i + 1] / 10))
-        const ripple = paint(256, 256, (c) => { const im = c.createImageData(256, 256); for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const w = (a: number, b: number, s: number) => Math.cos((x * a + y * b) / 256 * Math.PI * 2 + s), i = (y * 256 + x) * 4; im.data[i] = 128 + 18 * w(3, 5, 1) + 14 * w(-7, 4, 2) + 10 * w(11, 9, 0); im.data[i + 1] = 128 + 18 * w(5, -3, 4) + 14 * w(4, 8, 1) + 10 * w(-9, 12, 3); im.data[i + 2] = 255; im.data[i + 3] = 255 } c.putImageData(im, 0, 0) }, [160, 160])
+        const ripple = paint(256, 256, (c) => { const im = c.createImageData(256, 256); for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) { const w = (a: number, b: number, s: number) => Math.cos((x * a + y * b) / 256 * Math.PI * 2 + s), i = (y * 256 + x) * 4; im.data[i] = 128 + 18 * w(3, 5, 1) + 14 * w(-7, 4, 2) + 10 * w(11, 9, 0); im.data[i + 1] = 128 + 18 * w(5, -3, 4) + 14 * w(4, 8, 1) + 10 * w(-9, 12, 3); im.data[i + 2] = 255; im.data[i + 3] = 255 } c.putImageData(im, 0, 0) }, [190, 300])
         if (ripple) ripple.colorSpace = THREE.NoColorSpace
-        const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 3600), new THREE.MeshStandardMaterial({ color: 0x4f7f8c, roughness: 0.28, metalness: 0.25, normalMap: ripple })); sea.rotation.x = -Math.PI / 2; sea.position.set(-1500, -1.9, 0); sea.receiveShadow = true; scene.add(sea)
+        const sea = new THREE.Mesh(new THREE.PlaneGeometry(2800, 4500), new THREE.MeshStandardMaterial({ color: 0x4f7f8c, roughness: 0.28, metalness: 0.25, normalMap: ripple })); sea.rotation.x = -Math.PI / 2; sea.position.set(-1700, -1.9, -450); sea.receiveShadow = true; scene.add(sea)
         sea.onBeforeRender = () => { if (ripple) { const t = performance.now() / 1000; ripple.offset.set(t * 0.012, t * 0.02) } }
-        const stone = std(0xb7ac98), rocks: THREE.Matrix4[] = [], parapet = new Batch(), grey = new THREE.Color(0.75, 0.7, 0.62)
+        const stone = std(0xb7ac98), rocks: THREE.Matrix4[] = [], sand = new Batch(), parapet = new Batch(), grey = new THREE.Color(0.75, 0.7, 0.62)
         for (let i = 1; i < shore.length; i++) {
-            const a = shore[i - 1], b = shore[i], len = a.distanceTo(b); if (Math.max(a.y, b.y) < z0 - 80 || Math.min(a.y, b.y) > z1 + 80) continue
+            const a = shore[i - 1], b = shore[i], len = a.distanceTo(b); if (Math.max(a.y, b.y) < z0 - 80 || Math.min(a.y, b.y) > z1 + 80 || Math.max(a.x, b.x) < x0 - 700) continue
             const ux = (b.x - a.x) / len, uz = (b.y - a.y) / len, mx = (a.x + b.x) / 2, mz = (a.y + b.y) / 2, turn = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(ux, uz))
+            if (data.beach[i - 1]) { // down into the water over sand
+                solid(0.4, 40, len + 0.6, mx - uz * 0.4, 20, mz + ux * 0.4, turn); const at = (p: THREE.Vector2, o: number, y: number) => [p.x + uz * o, y, p.y - ux * o], A = new V2(a.x - ux * 5, a.y - uz * 5), B = new V2(b.x + ux * 5, b.y + uz * 5) // over the gaps at the bends
+                for (const [o, y, O, Y] of [[-60, -0.02, -1, -0.02], [-1, KERB + 0.01, 5, -0.5], [5, -0.5, 17, -2.3]]) sand.quad([at(A, o, y), at(B, o, y), at(B, O, Y), at(A, O, Y)], [0, 1, 0], [[0, o / 9], [len / 9, o / 9], [len / 9, O / 9], [0, O / 9]], WHITE); continue
+            }
             solid(0.8, 1.2, len + 0.6, mx + uz * 0.4, 0, mz - ux * 0.4, turn); solid(0.4, 40, len + 0.6, mx - uz * 0.4, 20, mz + ux * 0.4, turn)
             const e = (p: THREE.Vector2, o: number, y: number) => [p.x + uz * o, y, p.y - ux * o], T = [[0, 0], [0, 1], [len / 4, 1], [len / 4, 0]]
             parapet.quad([e(a, 0, 0.6), e(b, 0, 0.6), e(b, 0.8, 0.6), e(a, 0.8, 0.6)].reverse(), [0, 1, 0], T, grey); parapet.quad([e(a, 0.8, 0), e(a, 0.8, 0.6), e(b, 0.8, 0.6), e(b, 0.8, 0)], [uz, 0, -ux], T, grey); parapet.quad([e(a, 0, -2.6), e(a, 0, 0.6), e(b, 0, 0.6), e(b, 0, -2.6)], [-uz, 0, ux], T, grey)
             for (let d = 0; d < len; d += 0.9) { const o = 0.8 + rnd() * 6.5, s = 0.7 + rnd() * 0.7; rocks.push(new THREE.Matrix4().compose(new THREE.Vector3(a.x + ux * d - uz * o, -0.75 - o * 0.17 - rnd() * 0.3, a.y + uz * d + ux * o), q.set(rnd(), rnd(), rnd(), rnd()).normalize(), new THREE.Vector3(s, s, s * 1.3))) }
         }
+        { const o = sand.mesh(new THREE.MeshStandardMaterial({ map: ground.dirt.map, side: THREE.DoubleSide, roughness: 0.95 })); scene.add(o) }
         const pm = parapet.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }), true); scene.add(pm); many(new THREE.DodecahedronGeometry(0.85, 0), stone, rocks)
 
         // The edges: the road goes on, but not for the player
         // In pieces: on one huge box the physics is out by several centimetres.
-        for (let x = Math.floor(x0 / S) - 1; x * S < x1 + S; x++) for (let z = Math.floor(z0 / S) - 1; z * S < z1 + S; z++) solid(S, 1, S, (x + 0.5) * S, -0.5, (z + 0.5) * S)
-        for (let x = EDGE.x0; x < EDGE.x1; x += 100) for (const z of [EDGE.z0, EDGE.z1]) solid(100, 60, 1, x + 50, 30, z)
-        for (let z = EDGE.z0; z < EDGE.z1; z += 100) for (const x of [EDGE.x0, EDGE.x1]) solid(1, 60, 100, x, 30, z + 50)
+        for (let x = Math.floor(x0 / S) - 1; x * S < x1 + S; x++) for (let z = Math.floor(z0 / S) - 1; z * S < z1 + S; z++) if (whole.some(([a, b, c, d]) => (x + 2) * S > a && (x - 1) * S < c && (z + 2) * S > b && (z - 1) * S < d)) solid(S, 1, S, (x + 0.5) * S, -0.5, (z + 0.5) * S)
+        for (const e of EDGES) { // but not where another part of the map goes on
+            const line = (from: number, to: number, at: number, along: 'x' | 'z') => {
+                let parts = [[from, to]]; for (const o of EDGES) { const [lo, hi, a, b] = along === 'x' ? [o.z0, o.z1, o.x0, o.x1] : [o.x0, o.x1, o.z0, o.z1]; if (o !== e && at > lo && at < hi) parts = parts.flatMap(([p, q]) => [[p, Math.min(q, a)], [Math.max(p, b), q]].filter(([p, q]) => q > p)) }
+                for (const [p, q] of parts) { const n = Math.ceil((q - p) / 100), l = (q - p) / n; for (let i = 0; i < n; i++) if (along === 'x') solid(l + 1, 60, 1, p + (i + 0.5) * l, 30, at); else solid(1, 60, l + 1, at, 30, p + (i + 0.5) * l) }
+            }
+            line(e.x0, e.x1, e.z0, 'x'); line(e.x0, e.x1, e.z1, 'x'); line(e.z0, e.z1, e.x0, 'z'); line(e.z0, e.z1, e.x1, 'z')
+        }
         const haze = new THREE.MeshStandardMaterial({ color: 0xb9ab95, roughness: 1 }), beyond = (w: number, d: number, x: number, z: number) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, d), haze); o.rotation.x = -Math.PI / 2; o.position.set(x, -0.03, z); scene.add(o) }
         const westAt = (z: number) => { let x = shore[0].x; for (const p of shore) if (Math.abs(p.y - z) < 130) x = Math.max(x, p.x); return x }
-        const wn = westAt(z0) + 6, ws = westAt(z1) + 6; beyond(1500, 800, wn + 750, z0 - 400); beyond(1500, 800, ws + 750, z1 + 400); beyond(800, z1 - z0, x1 + 400, 0)
+        const ws = westAt(z1) + 6, [[, top, east], [bw, bn, be]] = whole, land = (a: number, b: number, c: number, d: number) => beyond(c - a, d - b, (a + c) / 2, (b + d) / 2), bay = Math.min(...shore.filter((p) => p.x < bw && p.x > bw - 500).map((p) => p.y)) // where the coast leaves the map in the north
+        beyond(1500, 800, ws + 750, z1 + 400); land(east, top - 800, east + 800, z1); land(be, bn - 800, east, top); land(bw - 800, bn - 800, be, bn); land(bw - 800, bn, bw, bay)
         const stripes = std(0xffffff, paint(256, 64, (c) => { c.fillStyle = '#f5f1e6'; c.fillRect(0, 0, 256, 64); c.fillStyle = '#c8321f'; for (let i = -1; i < 6; i++) { c.beginPath(); c.moveTo(i * 64, 64); c.lineTo(i * 64 + 32, 64); c.lineTo(i * 64 + 64, 0); c.lineTo(i * 64 + 32, 0); c.fill() } }), 0.7), board = new THREE.BoxGeometry(2.2, 0.35, 0.08), foot = new THREE.BoxGeometry(0.08, 1.1, 0.5)
         for (const l of lanes) for (let i = 1; i < l.p.length; i++) {
             const a = l.p[i - 1], b = l.p[i]; if (allowed(a.x, a.z) === allowed(b.x, b.z)) continue
@@ -213,7 +213,7 @@ export function buildCity(data: CityData) {
             for (let o = -l.w / 2 + 1.2; o < l.w / 2; o += 2.5) for (const [y, geo] of [[0.95, board], [0.5, board]] as const) { const m = new THREE.Mesh(geo, stripes); m.position.set(o, y, 0); m.castShadow = true; g.add(m); if (y > 0.9) for (const s of [-0.9, 0.9]) { const f = new THREE.Mesh(foot, iron); f.position.set(o + s, 0.55, 0); g.add(f) } }
             scene.add(g)
         }
-        landmarks(scene, solid, data)
+        landmarks(scene, solid, data); const rail = new Rail(scene, world, data, onRoad), central = buildCentral(scene, world, data)
 
         // What can be bumped into: only the tiles around the player
         const live = new Map<string, Live>()
@@ -266,8 +266,12 @@ export function buildCity(data: CityData) {
 
         const usable = lanes.filter((l) => !l.kind.endsWith('link') && l.p.filter((p) => allowed(p.x, p.z, 12)).length > 1)
         const free = (p: THREE.Vector3, r: number, h = 1) => !world.intersectionWithShape({ x: p.x, y: KERB + 0.06 + h, z: p.z }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Capsule(h - r > 0 ? h - r : 0.01, r))
+        const reach = new Map(usable.map((l) => [l, new THREE.Box2().setFromPoints(l.p.map((p) => new V2(p.x, p.z)))])), spotAt = new V2(), last = { x: NaN, z: NaN, to: 0, list: usable }
+        /** The streets that come this close. */
+        const close = (p: THREE.Vector3, to: number) => { if (Math.hypot(p.x - last.x, p.z - last.z) < 15 && last.to === to) return last.list; last.x = p.x; last.z = p.z; last.to = to; spotAt.set(p.x, p.z); return last.list = usable.filter((l) => reach.get(l)!.distanceToPoint(spotAt) < to + 15) }
         /** A random point on a street, this far away. */
         const somewhere = (near: THREE.Vector3, from: number, to: number, ok: (l: Lane) => boolean) => {
+            const usable = close(near, to); if (!usable.length) return null
             for (let n = 0; n < 60; n++) { const l = usable[Math.floor(Math.random() * usable.length)]; if (!ok(l)) continue; const i = 1 + Math.floor(Math.random() * (l.p.length - 1)), t = Math.random(), p = l.p[i - 1].clone().lerp(l.p[i], t), d = p.distanceTo(near); if (d >= from && d <= to && allowed(p.x, p.z, 12)) return { lane: l, i, p } }
             // few streets are that near: look through them all
             const all: { lane: Lane; i: number; p: THREE.Vector3 }[] = []
@@ -275,6 +279,9 @@ export function buildCity(data: CityData) {
             return all.length ? all[Math.floor(Math.random() * all.length)] : null
         }
         const route = (near: THREE.Vector3, close: boolean): Route | null => {
+            if (near.distanceTo(central.middle) < 110 && Math.random() < 0.55) for (let n = 0; n < 4; n++) { // in front of the station
+                const points = central.walks[Math.floor(Math.random() * central.walks.length)].map((p) => p.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.6, 0, (Math.random() - 0.5) * 1.6))), along = 0.05 + Math.random() * 0.9, f = along * (points.length - 1), i = Math.floor(f), at = points[i].clone().lerp(points[i + 1], f - i); if (at.distanceTo(near) > (close ? 6 : 25) && free(at, 0.35)) return { points, loop: false, along }
+            }
             for (let n = 0; n < 12; n++) {
                 const s = somewhere(near, close ? 8 : 45, close ? 60 : 95, () => true); if (!s) return null
                 const { lane } = s, side = Math.random() < 0.5 ? -1 : 1, off = lane.w / 2 + (lane.w <= 7 ? 0.45 : 2.2), points: THREE.Vector3[] = []; let along = 0
@@ -289,6 +296,7 @@ export function buildCity(data: CityData) {
         /** At the kerb, half on the kerb so that others get past; on the left, as people drive here. */
         const given: THREE.Vector3[] = [] // the last places handed out: what goes there may not stand there yet
         const parking = (near: THREE.Vector3, from: number, to: number) => {
+            for (const b of central.bays) { const d = b.at.distanceTo(near); if (d >= from && d <= to && !given.some((g) => g.distanceTo(b.at) < 8) && free(b.at, 0.9)) { given.push(b.at.clone()); return { at: b.at.clone(), yaw: b.yaw } } } // the taxis at the station
             for (let n = 0; n < 12; n++) {
                 const s = somewhere(near, from, to, (l) => l.w >= 5.5 && l.w < 12); if (!s) return null
                 const a = s.lane.p[s.i - 1], b = s.lane.p[s.i], len = a.distanceTo(b) || 1, ux = (b.x - a.x) / len, uz = (b.z - a.z) / len, o = s.lane.w / 2 - 0.15, at = new THREE.Vector3(s.p.x + uz * o, 0, s.p.z - ux * o)
@@ -303,7 +311,8 @@ export function buildCity(data: CityData) {
         const drive = nearest(start, (l) => l.w > 8 && l.kind === 'primary'), a = lanes[drive.lane].p[drive.i - 1], b = lanes[drive.lane].p[drive.i], heading = Math.atan2(b.x - a.x, b.z - a.z), toKerb = start.clone().sub(drive.q).setY(0).normalize()
         const parked: { kind: Kind; at: THREE.Vector3; yaw: number }[] = [{ kind: 'taxi', at: drive.q.clone().addScaledVector(toKerb, lanes[drive.lane].w / 2 - 0.15), yaw: heading }]
         for (const kind of ['auto', 'taxi', 'car', 'auto'] as const) { const s = parking(start, 25, 130); if (s) parked.push({ kind, ...s }) }
-        const onRoad = (x: number, z: number) => { const t = tileAt.get(Math.floor(x / S) + ',' + Math.floor(z / S)); return !!t && t.road.some((s) => within(x, z, s[0]) && !s.slice(1).some((h) => within(x, z, h))) }
+        // The off-roader, close to where the game begins, but never in front of the taxi: its way out stays free
+        for (let n = 0; n < 12; n++) { const s = parking(start, 12, 60); if (!s) continue; const d = s.at.clone().sub(parked[0].at); if (d.x * Math.sin(heading) + d.z * Math.cos(heading) > -6) continue; parked.push({ kind: 'suv', ...s }); break }
         const net = buildNet(data.roads.flatMap((r, n) => {
             const l = lanes[n]; if (r.k === 'service' || l.w < 5.8) return []
             const ok = l.p.map((b, i) => { if (!i) return allowed(b.x, b.z, 8); const a = l.p[i - 1], len = a.distanceTo(b) || 1, nx = -(b.z - a.z) / len * 2, nz = (b.x - a.x) / len * 2; if (!allowed(a.x, a.z, 8) || !allowed(b.x, b.z, 8)) return false; for (let d = 1; d < len; d += 3) { const x = a.x + (b.x - a.x) * d / len, z = a.z + (b.z - a.z) * d / len; if (!onRoad(x, z) || !onRoad(x + nx, z + nz) || !onRoad(x - nx, z - nz)) return false } return true })
@@ -322,7 +331,7 @@ export function buildCity(data: CityData) {
         }
         const shoreFar = (p: THREE.Vector3) => { let d = Infinity; for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i], vx = b.x - a.x, vy = b.y - a.y, t = clamp(((p.x - a.x) * vx + (p.z - a.y) * vy) / (vx * vx + vy * vy), 0, 1); d = Math.min(d, Math.hypot(p.x - a.x - vx * t, p.z - a.y - vy * t)) } return d }
         const street = (p: THREE.Vector3) => { const s = nearest(p, (l) => !!l.name); return s.d < lanes[s.lane].w / 2 + 22 ? lanes[s.lane].name : '' }
-        return { start, look: heading, parked, props, carts, crowd: 30, cows: 3, net, pads, area: { x0: EDGE.x0 + 28, x1: EDGE.x1 - 28, z0: EDGE.z0 + 28, z1: EDGE.z1 - 28, west: (z: number) => { for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i]; if (a.y > z !== b.y > z) return a.x + (b.x - a.x) * (z - a.y) / (b.y - a.y) - 1 } return -Infinity } }, ways: new Ways(net), named: data.places.map((p) => ({ name: p.name, at: new THREE.Vector3(p.x / 10, 0, p.z / 10) })), spot: parking, route, update, moveOn, smash, fallen, data, street, shoreFar, night, sight }
+        return { start, look: heading, parked, props, carts, crowd: 30, cows: 3, net, pads, area: { parts: EDGES.map((e) => ({ x0: e.x0 + 28, x1: e.x1 - 28, z0: e.z0 + 28, z1: e.z1 - 28 })), west: (z: number) => { let far = -Infinity; for (let i = 1; i < shore.length; i++) { const a = shore[i - 1], b = shore[i]; if (a.y > z !== b.y > z) far = Math.max(far, a.x + (b.x - a.x) * (z - a.y) / (b.y - a.y) - 1) } return far } }, ways: new Ways(net), named: data.places.map((p) => ({ name: p.name, at: new THREE.Vector3(p.x / 10, 0, p.z / 10) })), spot: parking, route, update, moveOn, smash, fallen, rail, data, street, shoreFar, night, sight }
     }
 }
 

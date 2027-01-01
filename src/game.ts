@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RAPIER, GRAVITY, STEP } from './physics.ts'
 import { Person, seated, type Look } from './person.ts'
-import { Vehicle, type Kind } from './vehicle.ts'
+import { Vehicle, type Kind, type Order } from './vehicle.ts'
 import { Aircraft, type Bounds } from './aircraft.ts'
 import { Traffic, type Net, type Thing } from './traffic.ts'
 import { Cow } from './cow.ts'
@@ -11,6 +11,7 @@ import type { Ways } from './ways.ts'
 import type { Burst } from './effects.ts'
 import type { Noise } from './sound.ts'
 import type { Prop } from './props.ts'
+import type { Rail } from './rail.ts'
 
 /** x: right, z: forwards, as the camera sees it. The others are true for the step in which the key went down. */
 export type Input = { x: number; z: number; yaw: number; run: boolean; drift: boolean; jump: boolean; punch: boolean; use: boolean; flop: boolean; horn: boolean; /** up 1, down -1: for flying */ lift: number }
@@ -22,6 +23,8 @@ export type Place = {
     start: THREE.Vector3; look: number; parked: { kind: Kind; at: THREE.Vector3; yaw: number }[]; props: Prop[]; carts: Prop[][]; crowd: number; cows: number
     /** The streets to drive on; without them there is no traffic. */
     net?: Net; ways?: Ways; named?: { name: string; at: THREE.Vector3 }[]
+    /** The local trains. */
+    rail?: Rail
     /** Where helicopter and plane stand, and how far they may fly. */
     pads?: { kind: 'heli' | 'plane'; at: THREE.Vector3; yaw: number }[]; area?: Bounds
     /** Street lamps in the way of this vehicle break; gives back where. fallen: those lying about. */
@@ -107,7 +110,7 @@ export class Game {
     }
 
     noise(what: Noise, at: THREE.Vector3, loud = 1, high?: number) { if (this.noises.length < 24) this.noises.push({ what, at: at.clone(), loud, high }) }
-    private beep(v: Vehicle) { this.noise('horn', v.point(0, 0, 1), 1, { taxi: 1, car: 1.12, auto: 1.35, bus: 0.72, jeep: 1.05, heli: 1.2, plane: 0.9 }[v.kind]) }
+    private beep(v: Vehicle) { this.noise('horn', v.point(0, 0, 1), 1, { taxi: 1, car: 1.12, auto: 1.35, bus: 0.72, jeep: 1.05, suv: 0.95, sport: 1.1, cop: 1.05, ambulance: 0.9, truck: 0.66, bike: 1.4, heli: 1.2, plane: 0.9 }[v.kind]) }
     /** Seats a driver. */
     private man(v: Vehicle, look: Look) { v.driver = seated(look); v.driver.position.set(...v.spec.seat); v.driver.scale.setScalar(v.spec.size); v.parts.root.add(v.driver) }
 
@@ -117,7 +120,7 @@ export class Game {
         for (const v of this.cars) { if (v instanceof Aircraft && v.body.translation().y > 4) continue; const [w, , l] = v.spec.half, n = v.kind === 'bus' ? 4 : 2, yaw = v.yaw(), at = v.body.translation(); for (let i = 0; i < n; i++) { const o = (l - w) * (i / (n - 1) * 2 - 1); add({ x: at.x + Math.sin(yaw) * o, z: at.z + Math.cos(yaw) * o }, w, v, false) } }
         for (const w of this.folk()) add(w.who.centre(), 0.35, w.who, true); if (this.jobs) for (const p of this.jobs.people()) add(p.pos, 0.35, p, true); if (!this.driving) add(this.me.centre(), 0.4, this.me, true)
         for (const c of this.cows) add(c.body.translation(), 0.8, c, true); for (const c of this.place.carts) if (c[0].mesh.visible) add(c[0].track.p1, 0.8, c, false)
-        return out
+        if (this.place.rail) out.push(...this.place.rail.things()); return out
     }
 
     /** Puts a person on a footpath near the player. */
@@ -133,16 +136,16 @@ export class Game {
         const { me } = this, here = me.centre()
         this.place.update(here); if (Math.round(this.time / STEP) % 30 === 0) { const flat = this.below(); this.moveOn(flat); for (const w of this.walkers) if (w.who.state === 'up' && !w.loop && w.who.pos.distanceTo(flat) > 115) this.sendOff(w) }
         if (input.use) this.use()
-        for (const a of this.cars) { const own = this.driving && a === this.car; a.tough = own && this.perks.has('TANK'); a.boost = own && this.perks.has('FAST') ? 1.6 : 1 }
+        for (const a of this.cars) { const own = this.driving && a === this.car; a.tough = own && this.perks.has('TANK'); a.boost = own && this.perks.has('FAST') ? 1.6 : 1; if (!own && !a.role) a.siren = false }
         for (const a of this.cars) if (!(this.driving && a === this.car) && !this.traffic?.drives(a)) a.drive(0, 0, false, 1)
         this.traffic?.step(this.things())
         for (const c of this.cows) if (c.step(me.centre()) && me.state === 'up') { const d = me.pos.clone().sub(c.pos()).setY(0).normalize(); me.knock(d.multiplyScalar(6.5).setY(4)); this.shake = 0.8; this.noise('thud', me.centre()) }
         const auto = this.car
-        if (input.horn && this.driving) { this.beep(auto); for (const w of this.walkers) { const d = w.who.pos.clone().sub(auto.body.translation() as THREE.Vector3), f = auto.velocity().setY(0); if (d.length() < 14 && d.normalize().dot(f.normalize()) > 0.6) w.scared = Math.max(w.scared, 0.8) } }
+        if (input.horn && this.driving) { if (auto.parts.flash) auto.siren = !auto.siren; else this.beep(auto); for (const w of this.walkers) { const d = w.who.pos.clone().sub(auto.body.translation() as THREE.Vector3), f = auto.velocity().setY(0); if (d.length() < 14 && d.normalize().dot(f.normalize()) > 0.6) w.scared = Math.max(w.scared, 0.8) } }
         if (this.flying) this.flying.fly(input.z, -input.x, input.lift); else if (this.driving) auto.drive(input.z, -input.x, input.drift); else this.onFoot(input)
         for (const w of this.walkers) this.stroll(w)
         this.police?.step(); this.jobs?.step()
-        this.wreck()
+        this.wreck(); this.place.rail?.step(this)
         this.world.step()
         for (const f of this.place.fallen || []) f.track.save()
         for (const a of this.cars) a.after(); me.after(); for (const w of this.folk()) w.who.after(); if (this.jobs) for (const p of this.jobs.people()) p.after(); for (const p of this.props) p.track.save(); for (const c of this.cows) c.track.save()
@@ -300,12 +303,12 @@ export class Game {
     private seat() { const r = this.me.root; this.car.track.read(1, r.position, r.quaternion); this.me.pos.copy(r.position) }
 
     /** Cheat: brings one of these to the kerb near the player. */
-    deliver(kind: 'heli' | 'auto' | 'taxi' | 'bus') {
+    deliver(kind: Order) {
         const here = this.below(), near = (a: THREE.Vector3) => this.cars.some((c) => Math.hypot(c.body.translation().x - a.x, c.body.translation().z - a.z) < 5 + c.spec.half[2])
         let v = kind === 'heli' ? this.aircraft.find((a) => a.kind === 'heli') : this.ordered.get(kind); if (v && this.driving && v === this.car) v = undefined; if (!v && kind === 'heli') return false
         for (let i = 0; i < 12; i++) {
             const s = this.place.spot(here, 6 + i, 30 + i * 4); if (!s) continue; if (near(s.at)) continue
-            if (!v) { v = new Vehicle(this.scene, this.world, kind as Kind, s.at, s.yaw); this.cars.push(v) } if (kind !== 'heli') this.ordered.set(kind, v)
+            if (!v) { v = new Vehicle(this.scene, this.world, kind, s.at, s.yaw); this.cars.push(v) } if (kind !== 'heli') this.ordered.set(kind, v)
             if (v instanceof Aircraft) v.leave(); v.park(s.at, s.yaw); return true
         }
         return false
@@ -376,8 +379,9 @@ export class Game {
     }
 
     draw(a: number, dt: number) {
+        this.place.rail?.draw(this.me.centre())
         if (this.heads !== this.perks.has('HEAD') || this.heads) { this.heads = this.perks.has('HEAD'); for (const p of [this.me, ...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) p.joint.head.scale.setScalar(this.heads ? 2.4 : 1) }
-        for (const o of this.cars) o.draw(a); this.me.draw(a, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
+        for (const o of this.cars) o.draw(a); this.me.astride = this.car.kind === 'bike'; this.me.draw(a, dt); const here = this.me.centre(); for (const p of [...this.folk().map((w) => w.who), ...(this.jobs?.people() || [])]) { p.seen(p.pos.distanceTo(here)); p.draw(a, dt) }
         if (this.driving) { this.me.root.scale.setScalar(this.car.spec.size); this.me.root.position.copy(this.car.parts.root.position).add(new THREE.Vector3(...this.car.spec.seat).applyQuaternion(this.car.parts.root.quaternion)); this.me.root.quaternion.copy(this.car.parts.root.quaternion) }
         for (const p of this.props) p.track.read(a, p.mesh.position, p.mesh.quaternion)
         for (const p of this.place.fallen || []) if (p.mesh.visible) p.track.read(a, p.mesh.position, p.mesh.quaternion)

@@ -53,12 +53,13 @@ type Driver = { v: Vehicle; edge: Edge; way: THREE.Vector3[]; choice: number; cr
     chase?: { at: THREE.Vector3; seen: boolean; on: object; speed: number; reach: ReturnType<Ways['reach']> } }
 
 export class Traffic {
+    private boxes = new WeakMap<Edge, THREE.Box3>()
     drivers: Driver[] = []; net: Net; horn: (v: Vehicle) => void
     constructor(net: Net, horn: (v: Vehicle) => void) { this.net = net; this.horn = horn }
 
     /** Puts a vehicle on the road, somewhere between two distances from the player. */
     send(v: Vehicle, near: THREE.Vector3, from: number, to: number, things: Thing[]) {
-        const edges = v.kind === 'bus' && this.net.wide.length ? this.net.wide : this.net.any
+        const flat = new THREE.Vector3(near.x, 0, near.z), close = (e: Edge) => { let b = this.boxes.get(e); if (!b) this.boxes.set(e, b = new THREE.Box3().setFromPoints(e.p)); return b.distanceToPoint(flat) < to + 12 }, edges = (v.kind === 'bus' && this.net.wide.length ? this.net.wide : this.net.any).filter(close); if (!edges.length) return false
         for (let n = 0; n < 250; n++) {
             const edge = edges[Math.floor(Math.random() * edges.length)], choice = v.kind === 'bus' ? 1 : Math.floor(Math.random() * 3), way = lane(edge, choice), i = Math.floor(Math.random() * (way.length - 1)), p = way[i]
             const d = Math.hypot(p.x - near.x, p.z - near.z); if (d < from || d > to || things.some((t) => t.who !== v && Math.hypot(t.x - p.x, t.z - p.z) < v.spec.half[2] + t.r + 5)) continue

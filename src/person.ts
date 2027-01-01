@@ -60,6 +60,7 @@ export class Person {
     body: RAPIER.RigidBody; capsule: RAPIER.Collider; mover: RAPIER.KinematicCharacterController
     pos = new THREE.Vector3(); last = new THREE.Vector3() // feet
     vel = new THREE.Vector3(); yaw = 0; grounded = true
+    astride = false // rides with the legs on both sides, as on a bike
     state: 'up' | 'down' | 'rising' | 'riding' = 'up'
     sure = false // cheat code: jumps high, and always lands on the feet
     landing = 0 // speed of the last landing, for the camera
@@ -219,7 +220,8 @@ export class Person {
         const to = (n: Part, x: number, y = 0, z = 0) => J[n].quaternion.slerp(Q.setFromEuler(E.set(x, y, z, 'YXZ')), 1 - Math.exp(-rate * dt))
         let high = 0.92 + Math.abs(c) * 0.05 * swing - 0.03 * swing
         if (riding) {
-            high = 0.92; to('hips', 0); to('spine', 0.08); to('head', 0)
+            high = 0.92; const bike = this.astride; to('hips', bike ? 0.15 : 0); to('spine', bike ? 0.5 : 0.08); to('head', bike ? -0.45 : 0)
+            if (bike) for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -1.3, s * 0.4); to(`shin${n}`, 1.75); to(`arm${n}`, -1.35, s * 0.1); to(`fore${n}`, -0.3) } else
             for (const n of ['L', 'R'] as const) { to(`leg${n}`, -1.45, n === 'L' ? 0.15 : -0.15); to(`shin${n}`, 1.35); to(`arm${n}`, -0.95, n === 'L' ? 0.1 : -0.1); to(`fore${n}`, -0.35) }
         } else if (!this.grounded) {
             to('hips', 0.1); to('spine', 0.15); to('head', 0); to('legL', -0.9); to('shinL', 1.2); to('legR', 0.15); to('shinR', 0.7)
