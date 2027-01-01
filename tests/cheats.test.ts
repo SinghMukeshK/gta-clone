@@ -38,7 +38,7 @@ test('at the wheel: TANK, FAST and MEND', () => {
 
 test('vehicles come to the kerb nearby, and one kind only ever once', () => {
     const g = start(); g.limit(6, 6); run(g, 0.5); const near = (v: { body: RAPIER.RigidBody }) => Math.hypot(v.body.translation().x - g.me.pos.x, v.body.translation().z - g.me.pos.z)
-    for (const w of ['TAXI', 'AUTO', 'BUS', 'HELI']) { assert.match(String(dial(g, w)), /waiting/, w); const n = g.cars.length; run(g, 2); assert.match(String(dial(g, w)), /waiting/, w); assert.equal(g.cars.length, n); const v = w === 'HELI' ? g.aircraft[0] : g.cars[g.cars.length - 1]; run(g, 1); assert.ok(near(v) < 90, `${w} ${near(v)}`); assert.ok(v.up() > 0.9, w); assert.ok(v.harm < 0.1, `${w} harmed ${v.harm}`) }
+    for (const w of ['TAXI', 'AUTO', 'BUS', 'SUV', 'HELI']) { assert.match(String(dial(g, w)), /waiting/, w); const n = g.cars.length; run(g, 2); assert.match(String(dial(g, w)), /waiting/, w); assert.equal(g.cars.length, n); const v = w === 'HELI' ? g.aircraft[0] : g.cars[g.cars.length - 1]; run(g, 1); assert.ok(near(v) < 90, `${w} ${near(v)}`); assert.ok(v.up() > 0.9, w); assert.ok(v.harm < 0.1, `${w} harmed ${v.harm}`) }
 })
 
 test('BOOM blows up what is near, nobody is lost, and the streets fill again', () => {

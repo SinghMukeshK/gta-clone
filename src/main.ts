@@ -139,7 +139,7 @@ async function main() {
         if (hint.textContent !== text) { hint.textContent = text; hint.hidden = !text } hint.classList.toggle('tap', thumb && !!order)
         if (thumb) touch.show(air ? 'fly' : game.driving ? 'drive' : 'foot', game.driving ? 'Get out' : near ? near.up() < 0.6 ? 'Set up' : 'Get in' : jobs?.canTalk() ? 'Talk' : '')
         if (map) {
-            const p = game.me.centre(); zoom = damp(zoom, game.driving ? 0.62 : 0.95, 0.05, 1); map.draw(p.x, p.z, yaw, facing(), game.cars.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: { taxi: '#f0b90b', auto: '#f2b705', car: '#ffffff', bus: '#c8321f', jeep: '#2a5cff', heli: '#7a3f8f', plane: '#7a3f8f' }[v.kind], here: !v.driver })), zoom, way, jobs?.blips(), police?.stars ? police.officers.map((w) => w.who.pos) : [])
+            const p = game.me.centre(); zoom = damp(zoom, game.driving ? 0.62 : 0.95, 0.05, 1); map.draw(p.x, p.z, yaw, facing(), game.cars.map((v) => ({ x: v.body.translation().x, z: v.body.translation().z, colour: { taxi: '#f0b90b', auto: '#f2b705', car: '#ffffff', bus: '#c8321f', jeep: '#2a5cff', suv: '#8fa27a', heli: '#7a3f8f', plane: '#7a3f8f' }[v.kind], here: !v.driver })), zoom, way, jobs?.blips(), police?.stars ? police.officers.map((w) => w.who.pos) : [])
             if (now > named) { named = now + 0.5; const n = place!.street(p); if ($('where').textContent !== n) $('where').textContent = n; $('time').textContent = clock(hour) }
         }
         if (jobs) work()

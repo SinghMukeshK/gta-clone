@@ -46,7 +46,7 @@ test('in the air the police cannot catch anybody; an aircraft left far away come
 
 test('brakes: S and the handbrake stop every vehicle quickly, straight or in a bend, and none turns over', async () => {
     const { Vehicle } = await import('../src/vehicle.ts'), { GROUP } = await import('../src/physics.ts')
-    for (const kind of ['taxi', 'car', 'auto', 'bus', 'jeep'] as const) for (const [gas, drift, turn, most] of [[-1, false, 0, 22], [0, true, 0, 34], [-1, false, 1, 24], [0, true, 1, 60], [1, true, 1, 999]] as const) {
+    for (const kind of ['taxi', 'car', 'auto', 'bus', 'jeep', 'suv'] as const) for (const [gas, drift, turn, most] of [[-1, false, 0, 22], [0, true, 0, 34], [-1, false, 1, 24], [0, true, 1, 60], [1, true, 1, 999]] as const) {
         const w = new RAPIER.World({ x: 0, y: -14, z: 0 }); w.timestep = 1 / 60; w.createCollider(RAPIER.ColliderDesc.cuboid(500, 1, 500).setTranslation(0, -1, 0).setFriction(0.9).setCollisionGroups(GROUP.world))
         const v = new Vehicle(new THREE.Scene(), w, kind, new THREE.Vector3()), v0 = Math.min(24, v.spec.top); for (let i = 0; i < 60; i++) { v.drive(0, 0, false); w.step(); v.after() }
         v.body.setLinvel({ x: 0, y: 0, z: v0 }, true); let t = 0, went = 0, up = 1; for (; t < 5 && (t < 0.05 || v.velocity().length() > 0.7); t += 1 / 60) { v.drive(gas, turn, drift); w.step(); v.after(); went += v.velocity().length() / 60; up = Math.min(up, v.up()) }

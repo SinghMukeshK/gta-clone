@@ -303,6 +303,8 @@ export function buildCity(data: CityData) {
         const drive = nearest(start, (l) => l.w > 8 && l.kind === 'primary'), a = lanes[drive.lane].p[drive.i - 1], b = lanes[drive.lane].p[drive.i], heading = Math.atan2(b.x - a.x, b.z - a.z), toKerb = start.clone().sub(drive.q).setY(0).normalize()
         const parked: { kind: Kind; at: THREE.Vector3; yaw: number }[] = [{ kind: 'taxi', at: drive.q.clone().addScaledVector(toKerb, lanes[drive.lane].w / 2 - 0.15), yaw: heading }]
         for (const kind of ['auto', 'taxi', 'car', 'auto'] as const) { const s = parking(start, 25, 130); if (s) parked.push({ kind, ...s }) }
+        // The off-roader, close to where the game begins, but never in front of the taxi: its way out stays free
+        for (let n = 0; n < 12; n++) { const s = parking(start, 12, 60); if (!s) continue; const d = s.at.clone().sub(parked[0].at); if (d.x * Math.sin(heading) + d.z * Math.cos(heading) > -6) continue; parked.push({ kind: 'suv', ...s }); break }
         const onRoad = (x: number, z: number) => { const t = tileAt.get(Math.floor(x / S) + ',' + Math.floor(z / S)); return !!t && t.road.some((s) => within(x, z, s[0]) && !s.slice(1).some((h) => within(x, z, h))) }
         const net = buildNet(data.roads.flatMap((r, n) => {
             const l = lanes[n]; if (r.k === 'service' || l.w < 5.8) return []

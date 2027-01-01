@@ -107,7 +107,7 @@ export class Game {
     }
 
     noise(what: Noise, at: THREE.Vector3, loud = 1, high?: number) { if (this.noises.length < 24) this.noises.push({ what, at: at.clone(), loud, high }) }
-    private beep(v: Vehicle) { this.noise('horn', v.point(0, 0, 1), 1, { taxi: 1, car: 1.12, auto: 1.35, bus: 0.72, jeep: 1.05, heli: 1.2, plane: 0.9 }[v.kind]) }
+    private beep(v: Vehicle) { this.noise('horn', v.point(0, 0, 1), 1, { taxi: 1, car: 1.12, auto: 1.35, bus: 0.72, jeep: 1.05, suv: 0.95, heli: 1.2, plane: 0.9 }[v.kind]) }
     /** Seats a driver. */
     private man(v: Vehicle, look: Look) { v.driver = seated(look); v.driver.position.set(...v.spec.seat); v.driver.scale.setScalar(v.spec.size); v.parts.root.add(v.driver) }
 
@@ -300,7 +300,7 @@ export class Game {
     private seat() { const r = this.me.root; this.car.track.read(1, r.position, r.quaternion); this.me.pos.copy(r.position) }
 
     /** Cheat: brings one of these to the kerb near the player. */
-    deliver(kind: 'heli' | 'auto' | 'taxi' | 'bus') {
+    deliver(kind: 'heli' | 'auto' | 'taxi' | 'bus' | 'suv') {
         const here = this.below(), near = (a: THREE.Vector3) => this.cars.some((c) => Math.hypot(c.body.translation().x - a.x, c.body.translation().z - a.z) < 5 + c.spec.half[2])
         let v = kind === 'heli' ? this.aircraft.find((a) => a.kind === 'heli') : this.ordered.get(kind); if (v && this.driving && v === this.car) v = undefined; if (!v && kind === 'heli') return false
         for (let i = 0; i < 12; i++) {

@@ -2,7 +2,7 @@ import type { Kind } from './vehicle.ts'
 
 export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom'
 type Hum = { osc: OscillatorNode; sub: OscillatorNode; gain: GainNode; filter: BiquadFilterNode; pan: StereoPannerNode }
-const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], heli: [62, 0.5], plane: [74, 1.7] } // pitch at rest, and what each m/s adds
+const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], suv: [36, 3.6], heli: [62, 0.5], plane: [74, 1.7] } // pitch at rest, and what each m/s adds
 
 /** Every sound is made here from tones and noise: there are no recordings to download. */
 export class Sound {
