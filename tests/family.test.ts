@@ -50,7 +50,7 @@ test('at night they sleep, and nobody lies down on top of them', () => {
 })
 
 test('a word with each of them', () => {
-    const g = at(0, 0.25, 1); for (const m of g.family!.members) {
+    const g = at(0, 0.25, 1); g.jobs!.tale = 8; for (const m of g.family!.members) {
         const p = m.who.pos, yaw = m.who.yaw; g.me.place(new THREE.Vector3(p.x + Math.sin(yaw) * 1.1, p.y + 0.02, p.z + Math.cos(yaw) * 1.1)); g.me.yaw = yaw + Math.PI; const o = g.offer(); assert.ok(o, m.kin); assert.match(o.say, /^talk to /); o.run(); assert.equal(g.said!.who.length > 2, true); assert.ok(g.said!.words.length > 8); g.said = null
     }
     const before = g.folk().length; assert.ok(!g.folk().some((w) => g.family!.members.some((m) => m.who === w.who)), 'not among those who can be hit'); assert.ok(before >= 0)
@@ -65,7 +65,7 @@ test('the wardrobes: other clothes, for everybody who can be played', () => {
 const sit = (s: Seat) => { const g = at(s.x + Math.sin(s.turn) * 1.1, s.y, s.z + Math.cos(s.turn) * 1.1); alone(g); return g }
 test('television: from the sofa, and standing in front of it', () => {
     for (const s of [CHAIRS.living[1], CHAIRS.theatre[1], CHAIRS.back[1], CHAIRS.hall[1]]) { const g = sit(s); assert.equal(g.offer()?.short, 'Sit'); press(g); assert.ok(g.sat!.tv >= 0, 'a screen to look at'); assert.equal(g.list, 'tv'); g.pick(1); assert.equal(g.screens!.on[g.sat!.tv], 2); g.pick(4); assert.equal(g.screens!.on[g.sat!.tv], 0); press(g); assert.ok(g.sat); press(g); assert.ok(!g.sat); run(g, 0.5); assert.equal(g.me.state, 'up'); assert.ok(Math.abs(g.me.pos.y - villaAt(0, s.y, 0).y) < 0.1) }
-    const g = at(-10.5, 0.25, -3); alone(g); assert.equal(g.offer()?.short, 'TV'); assert.equal(g.screens!.on.length, 6); g.step({ ...idle(), use: true }); assert.equal(g.list, 'tv'); run(g, 2, { z: 1, yaw: 0 }); run(g, 2, { z: 1, yaw: 2 }); assert.equal(g.list, null, 'closed by walking off')
+    const g = at(-10.5, 0.25, -3); alone(g); assert.equal(g.offer()?.short, 'TV'); assert.equal(g.screens!.on.length, 7); g.step({ ...idle(), use: true }); assert.equal(g.list, 'tv'); run(g, 2, { z: 1, yaw: 0 }); run(g, 2, { z: 1, yaw: 2 }); assert.equal(g.list, null, 'closed by walking off')
 })
 
 /** Does every step at the best moment. */

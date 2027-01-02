@@ -6,6 +6,7 @@ import { RAPIER } from '../src/physics.ts'
 import { Game, idle, type Input } from '../src/game.ts'
 import { MISSIONS } from '../src/jobs.ts'
 import { buildCity, type CityData } from '../src/city.ts'
+import { lasted } from '../src/save.ts'
 
 const data: CityData = JSON.parse(fs.readFileSync(new URL('../public/city.json', import.meta.url), 'utf8'))
 before(() => RAPIER.init())
@@ -63,6 +64,8 @@ test('police: knocking people down brings officers, they catch whoever stands st
     const g = start(), p = g.police!; run(g, 0.5); g.money = 500; p.crime(0.3); assert.equal(p.stars, 0, 'one punch is nothing'); p.crime(1.2); assert.equal(p.stars, 1); p.crime(2); assert.equal(p.stars, 2)
     let near = false, i = 0; for (; i < 60 * 70 && p.stars; i++) { g.step(idle()); near ||= p.officers.some((w) => w.who.pos.distanceTo(g.me.pos) < 3) }
     assert.ok(near, 'they came'); assert.equal(g.money, 250, `caught after ${Math.round(i / 60)} s`); assert.equal(p.officers.length + p.jeeps.length, 0); const k = g.jobs!.stop('Azad Maidan'); assert.ok(g.me.pos.distanceTo(k.kerb) < 40); assert.equal(g.me.state, 'up')
+    const a = g.arrest!; assert.equal(a.stars, 2); assert.equal(a.fine, 250); assert.ok(Math.abs(a.time - i / 60) < 0.1, `${a.time} s on the screen, ${i / 60} s in the chase`); assert.equal(p.chased, 0, 'the next chase starts at nothing')
+    assert.equal(lasted(47.9), '47 s'); assert.equal(lasted(125), '2 min 05 s')
 })
 
 test('police: a runner gets away from officers on foot; jeeps keep after a taxi', () => {

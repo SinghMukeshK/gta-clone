@@ -1,8 +1,8 @@
 import type { Kind } from './vehicle.ts'
 
-export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell' | 'alarm' | 'sizzle' | 'flame' | 'clink' | 'splash' | 'paddle' | 'type' | 'hammer' | 'ratchet' | 'engine' | 'cloth' | 'click' | 'tune' | 'crowd' | 'voice'
+export type Noise = 'punch' | 'whoosh' | 'thud' | 'crash' | 'horn' | 'moo' | 'step' | 'jump' | 'door' | 'whistle' | 'cash' | 'fail' | 'glass' | 'boom' | 'train' | 'bell' | 'alarm' | 'sizzle' | 'flame' | 'clink' | 'splash' | 'paddle' | 'type' | 'hammer' | 'ratchet' | 'engine' | 'cloth' | 'click' | 'tune' | 'crowd' | 'voice' | 'cheer' | 'roar' | 'trumpet' | 'chatter' | 'squawk' | 'snort' | 'chew' | 'flock'
 type Hum = { osc: OscillatorNode; sub: OscillatorNode; gain: GainNode; filter: BiquadFilterNode; pan: StereoPannerNode }
-const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], suv: [36, 3.6], sport: [50, 4.2], cop: [44, 4], ambulance: [36, 3.4], truck: [24, 2.6], bike: [72, 5.5], heli: [62, 0.5], plane: [74, 1.7] } // pitch at rest, and what each m/s adds
+const BASE: Record<Kind, [number, number]> = { auto: [58, 8], taxi: [42, 4.2], car: [44, 4], bus: [26, 2.6], jeep: [36, 3.6], suv: [36, 3.6], sport: [50, 4.2], cop: [44, 4], ambulance: [36, 3.4], truck: [24, 2.6], bike: [72, 5.5], heli: [62, 0.5], plane: [74, 1.7], coupe: [48, 3.6], wedge: [56, 4], stallion: [64, 4.3], hyper: [44, 4.4], scooter: [66, 5], cycle: [0, 0], jet: [110, 1.1], pedalo: [0, 0], motorboat: [46, 3] } // pitch at rest, and what each m/s adds
 
 /** Every sound is made here from tones and noise: there are no recordings to download. */
 export class Sound {
@@ -29,7 +29,7 @@ export class Sound {
     frame(dt: number, cars: { kind: Kind; speed: number; gas: number; far: number; side: number; own: boolean }[], shore: number, night: number, siren = 999, train = { far: 999, speed: 0, side: 0 }) {
         const c = this.ctx; if (!c || c.state !== 'running') return; const t = c.currentTime
         this.hums.forEach((h, i) => {
-            const v = cars[i]; if (!v) { h.gain.gain.setTargetAtTime(0, t, 0.1); return }
+            const v = cars[i]; if (!v || v.kind === 'cycle' || v.kind === 'pedalo') { h.gain.gain.setTargetAtTime(0, t, 0.1); return }
             const [f, k] = BASE[v.kind], gear = v.kind === 'auto' ? Math.abs(v.speed) : Math.abs(v.speed) % 8 + Math.floor(Math.abs(v.speed) / 8) * 2.4, pitch = f + gear * k + Math.abs(v.gas) * 9
             h.osc.frequency.setTargetAtTime(pitch, t, 0.06); h.sub.frequency.setTargetAtTime(pitch / 2, t, 0.06); h.filter.frequency.setTargetAtTime(240 + Math.abs(v.gas) * 380 + Math.abs(v.speed) * 26, t, 0.08); h.pan.pan.setTargetAtTime(v.own ? 0 : v.side * 0.8, t, 0.1)
             if (v.kind === 'heli') { h.gain.gain.setTargetAtTime((v.own ? 0.13 : 0.11 / (1 + v.far * v.far / 200)) * v.gas * (0.45 + 0.55 * Math.sin(t * 70)), t, 0.012); return } // the beat of the blades
@@ -66,6 +66,14 @@ export class Sound {
         else if (what === 'click') this.tone('square', 1500, 1300, 0.03, 0.04 * v, t, 3000, side)
         else if (what === 'tune') { const f = 392 * high; this.tone('triangle', f, f, 0.32, 0.05 * v, t, 1800, side); this.tone('sine', f / 2, f / 2, 0.4, 0.05 * v, t, 0, side) }
         else if (what === 'crowd') this.burst(900, 1.1, 0.07 * v, side, 'bandpass')
+        else if (what === 'cheer') { this.burst(1000, 2.6, 0.2 * v, side, 'bandpass'); this.burst(1700, 1.9, 0.1 * v, side, 'bandpass', 0.15); for (let i = 0; i < 3; i++) this.tone('sine', 2200, 2500, 0.2, 0.02 * v, t + 0.3 + i * 0.35, 0, side) }
+        else if (what === 'roar') { this.tone('sawtooth', 92 * high, 130 * high, 0.35, 0.3 * v, t, 480, side); this.tone('sawtooth', 130 * high, 58 * high, 1.1, 0.34 * v, t + 0.3, 420, side); this.burst(380, 1.3, 0.22 * v, side) }
+        else if (what === 'trumpet') for (const f of [420, 634]) { this.tone('sawtooth', f, f * 1.7, 0.3, 0.07 * v, t, 2600, side); this.tone('sawtooth', f * 1.7, f * 1.25, 0.6, 0.07 * v, t + 0.27, 2400, side) }
+        else if (what === 'chatter') for (let i = 0; i < 6; i++) this.tone('square', 760 + Math.random() * 500, 1100, 0.06, 0.035 * v, t + i * 0.1, 2600, side)
+        else if (what === 'squawk') for (let i = 0; i < 3; i++) this.tone('sawtooth', 1150 * high, 760 * high, 0.14, 0.05 * v, t + i * 0.2, 3000, side)
+        else if (what === 'snort') { this.burst(420 * high, 0.35, 0.35 * v, side); this.burst(300 * high, 0.5, 0.3 * v, side, 'lowpass', 0.4) }
+        else if (what === 'chew') for (let i = 0; i < 5; i++) this.burst(1300, 0.06, 0.13 * v, side, 'bandpass', i * 0.24)
+        else if (what === 'flock') for (let i = 0; i < 9; i++) this.burst(1500, 0.06, 0.12 * v, side, 'bandpass', i * 0.07)
         else if (what === 'voice') for (let i = 0; i < 3; i++) { const f = (150 + Math.random() * 60) * high; this.tone('sawtooth', f, f * 0.9, 0.11, 0.03 * v, t + i * 0.14, 900, side) }
         else if (what === 'step') this.burst(700, 0.05, 0.05 * v, side)
         else if (what === 'jump') this.burst(500, 0.07, 0.12 * v, side)

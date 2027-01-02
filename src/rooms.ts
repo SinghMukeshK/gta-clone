@@ -68,7 +68,7 @@ export type Screen = { x: number; y: number; z: number; turn: number; wide: numb
 /** A place to sit: in units of the villa, the way one looks, and how high the seat is in metres. */
 export type Seat = { x: number; y: number; z: number; turn: number; high: number }
 const M = 1 / 0.82, seat = (X: number, y: number, Z: number, turn: number, x = 0, z = 0, high = 0.5): Seat => ({ x: X + (x * Math.cos(turn) + z * Math.sin(turn)) * M, y, z: Z + (z * Math.cos(turn) - x * Math.sin(turn)) * M, turn, high })
-const couch = (x: number, y: number, z: number, turn: number, apart: number) => [-apart, 0, apart].map((a) => seat(x, y, z, turn, a, 0.52, 0.52))
+export const couch = (x: number, y: number, z: number, turn: number, apart: number) => [-apart, 0, apart].map((a) => seat(x, y, z, turn, a, 0.52, 0.52))
 /** Where the family and the player sit. */
 export const CHAIRS = {
     living: couch(-10.4, G, 2.6, Math.PI, 0.72), side: seat(-12.72, G, -0.5, Q, 0, 0.52, 0.52), theatre: couch(-17.6, G, 1.1, Math.PI, 0.8), back: couch(-17.6, G, 3.9, Math.PI, 0.8), hall: couch(-4.72, T, 1.7, Q, 0.6),

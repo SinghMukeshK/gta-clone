@@ -68,15 +68,17 @@ export const spotAt = (kin: Kin, hour: number) => { const d = FAMILY[kin].day; l
 
 /** The villa's side of it: units to metres, the beds, and the paint that shines as the rooms do. */
 export type House = { at(x: number, y: number, z: number): THREE.Vector3; yaw: number; beds: Bed[]; paint: THREE.Material; /** feet that open doors */ feet: THREE.Vector3[]; room(p: THREE.Vector3): string; under(p: THREE.Vector3): boolean }
+/** What they say first once the house is safe. */
+const PROUD: Record<Kin, string> = { mom: 'Our home, and all of you in it. Thank you, my dear.', dad: 'You repaired the car and saved the house. I only told two hundred people.', sister: 'The judge framed my picture. Our picture. Fine, your picture.', brother: 'I told everybody at school that you fly a helicopter!', grandfather: 'The papers are in a bank now. I wrote down which bank. Somewhere.', grandmother: 'That was a fine drive. When is the next hearing?', uncle: 'We did it! Well, you did it. I held the door.', aunt: 'I read your grandfather’s love letter to everybody. Twice.' }
 const AROUND = 48 // metres from the house within which the family is there at all
-type Member = { kin: Kin; who: Person; spot: string; way: THREE.Vector3[]; /** there, and busy */ there: boolean; waits: number; told: number; plain: THREE.Material | THREE.Material[] }
+type Member = { kin: Kin; who: Person; spot: string; way: THREE.Vector3[]; /** there, and busy */ there: boolean; waits: number; told: number; out?: boolean; plain: THREE.Material | THREE.Material[] }
 
 /** Where the root of somebody stands who sits here. */
 export function chairAt(h: Pick<House, 'at' | 'yaw'>, s: Seat, size: number) { const p = h.at(s.x, s.y, s.z); p.y += s.high + 0.1 - 0.92 * size; return { at: p, yaw: h.yaw + s.turn, floor: h.at(s.x, s.y, s.z) } }
 
 /** The family at home: each has a day of their own, and walks from one place to the next through the doors and over the stairs. */
 export class Family {
-    members: Member[] = []; here = false; private hour = -1; private home: House
+    members: Member[] = []; here = false; /** those who are out with the player */ away = new Set<Kin>(); /** the house was saved */ proud = false; private hour = -1; private home: House
     constructor(scene: THREE.Object3D, world: RAPIER.World, home: House) {
         this.home = home
         for (const kin of Object.keys(FAMILY) as Kin[]) { const f = FAMILY[kin], who = new Person(scene, world, f.look, home.at(0, 0, 20)); who.name = f.name; who.root.scale.setScalar(f.size); who.stow(); this.members.push({ kin, who, spot: '', way: [], there: false, waits: 0, told: 0, plain: who.mesh.material }) }
@@ -105,8 +107,9 @@ export class Family {
         if (far > AROUND + 8 && this.here) { this.here = false; home.feet.length = 0; for (const m of this.members) m.who.stow() }
         if (far > AROUND && !this.here) return; const fresh = !this.here; this.here = true; home.feet.length = 0
         for (const m of this.members) {
-            const f = FAMILY[m.kin], want = spotAt(m.kin, hour), { who } = m; if (fresh) who.back(home.at(0, 0, 20))
-            if (fresh || jump) this.put(m, want); else if (want !== m.spot) this.leave(m, want)
+            const f = FAMILY[m.kin], want = spotAt(m.kin, hour), { who } = m; if (this.away.has(m.kin)) { if (who.root.visible || who.capsule.isEnabled()) who.stow(); m.out = true; continue }
+            const again = m.out; m.out = false; if (fresh || again) who.back(home.at(0, 0, 20))
+            if (fresh || jump || again) this.put(m, want); else if (want !== m.spot) this.leave(m, want)
             m.told = Math.max(0, m.told - STEP)
             if (m.there) { const s = SPOTS[m.spot]; if (s.at) { const d = player.pos.clone().sub(who.pos), close = m.told > 0 && d.length() < 4; if (!close) who.doing = s.doing || ''; else who.doing = 'talk'; who.carry(who.pos.clone(), turnTo(who.yaw, close ? Math.atan2(d.x, d.z) : home.yaw + s.turn!, 6, STEP), 0) } continue }
             // somebody stands in the way: wait a moment, then squeeze past
@@ -118,20 +121,24 @@ export class Family {
     }
     draw(a: number, dt: number, eye: THREE.Vector3) {
         if (!this.here) return
-        for (const m of this.members) { const { who } = m, at = who.root.position, far = at.distanceTo(eye); who.root.visible = far < 28; if (!who.root.visible) continue; who.seen(far); who.draw(a, dt); who.mesh.material = this.home.under(who.pos) ? this.home.paint : m.plain as THREE.Material }
+        for (const m of this.members) { if (this.away.has(m.kin)) continue; const { who } = m, at = who.root.position, far = at.distanceTo(eye); who.root.visible = far < 28; if (!who.root.visible) continue; who.seen(far); who.draw(a, dt); who.mesh.material = this.home.under(who.pos) ? this.home.paint : m.plain as THREE.Material }
     }
+    private find(kin: Kin) { return this.members.find((m) => m.kin === kin)! }
+    /** Where somebody stands or sits at home; null while nobody is near enough to see. */
+    where(kin: Kin) { return this.here && !this.away.has(kin) ? this.find(kin).who.pos : null }
+    sleeps(kin: Kin) { return SPOTS[spotAt(kin, Math.max(0, this.hour))].bed !== undefined }
     /** Which beds somebody lies in. */
-    asleep(bed: number) { return this.here && this.members.some((m) => m.there && SPOTS[m.spot].bed === bed) }
+    asleep(bed: number) { return this.here && this.members.some((m) => m.there && !this.away.has(m.kin) && SPOTS[m.spot].bed === bed) }
     /** Who is close enough to talk to, and awake. */
     near(pos: THREE.Vector3) {
         if (!this.here) return null; let best: Member | null = null, least = 1.75
-        for (const m of this.members) { if (m.there && SPOTS[m.spot].bed !== undefined) continue; const p = m.who.pos, d = Math.hypot(p.x - pos.x, p.z - pos.z); if (d < least && Math.abs(p.y - pos.y) < 0.9) { least = d; best = m } }
+        for (const m of this.members) { if (this.away.has(m.kin) || m.there && SPOTS[m.spot].bed !== undefined) continue; const p = m.who.pos, d = Math.hypot(p.x - pos.x, p.z - pos.z); if (d < least && Math.abs(p.y - pos.y) < 0.9) { least = d; best = m } }
         return best && { who: best, far: least }
     }
     /** What they have to say: about what they are doing, or something else each time. */
     private said = new Map<Kin, number>()
     talk(m: Member): [string, string] {
-        const f = FAMILY[m.kin], n = this.said.get(m.kin) || 0, busy = m.there ? f.busy[SPOTS[m.spot].doing || ''] : undefined; this.said.set(m.kin, n + 1); m.told = 5
+        const f = FAMILY[m.kin], n = this.said.get(m.kin) || 0, busy = m.there ? f.busy[SPOTS[m.spot].doing || ''] : undefined; this.said.set(m.kin, n + 1); m.told = 5; if (this.proud && !n) return [f.name, PROUD[m.kin]]
         return [f.name, !n && busy ? busy : f.lines[(busy ? clamp(n - 1, 0, 99) : n) % f.lines.length]]
     }
 }

@@ -13,9 +13,9 @@ const data = JSON.parse(fs.readFileSync(new URL('../public/city.json', import.me
 const local = data.lines.map((r) => { const o: number[][] = []; for (let i = 0; i < r.length; i += 2) o.push([r[i] / 10, r[i + 1] / 10]); return new Track(o) })
 const fresh = () => { const g = new Game(new THREE.Scene(), buildCity(data)); g.setMode('roam'); return g }
 const run = (g: Game, s: number, over: Partial<ReturnType<typeof idle>> = {}) => { for (let t = 0; t < s; t += STEP) g.step({ ...idle(), ...over }) }
-/** On the platform beside the third coach, then E. */
+/** On the platform beside one of the ends, then E. */
 const board = (g: Game, i: number) => {
-    const t = g.place.express!.trains[i], c = t.coaches[3]; for (const o of [3.9, -3.9]) { const x = c.x + Math.cos(c.yaw) * o, z = c.z - Math.sin(c.yaw) * o; g.place.update(new THREE.Vector3(x, 1, z), true); g.me.place(new THREE.Vector3(x, DECK + 0.1, z)); run(g, 0.3); if (g.me.pos.y > DECK - 0.1 && g.canBoard() === t) break }
+    const t = g.place.express!.trains[i], ends = [t.coaches[0], t.coaches[t.coaches.length - 1]]; for (const [c, o] of ends.flatMap((c) => [[c, 3.9], [c, -3.9]] as const)) { const x = c.x + Math.cos(c.yaw) * o, z = c.z - Math.sin(c.yaw) * o; g.place.update(new THREE.Vector3(x, 1, z), true); g.me.place(new THREE.Vector3(x, DECK + 0.1, z)); run(g, 0.3); if (g.me.pos.y > DECK - 0.1 && g.canBoard() === t) break }
     assert.equal(g.canBoard() === t, true, 'beside the train'); g.step({ ...idle(), use: true }); assert.equal(g.train === t, true, 'at the controls'); return t
 }
 

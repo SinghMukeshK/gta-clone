@@ -22,7 +22,7 @@ test('the map holds the known places, and nothing on it is broken', () => {
 
 test('starts on the promenade: player, people, autos and carts stand on the ground', () => {
     const g = start(); run(g, 3); assert.ok(g.me.grounded); assert.ok(g.me.pos.distanceTo(g.place.start) < 0.5)
-    assert.ok(g.cars.length >= 3, `${g.cars.length} autos`); for (const a of g.cars) { assert.ok(a.up() > 0.95, 'upright'); assert.ok(a.kind === 'heli' || a.kind === 'plane' || a.body.translation().y < (a.kind === 'bus' ? 1.3 : 0.9) && a.body.translation().y > 0.3, `${a.body.translation().y}`) }
+    assert.ok(g.cars.length >= 3, `${g.cars.length} autos`); for (const a of g.cars.filter((a) => a.kind !== 'pedalo' && a.kind !== 'motorboat')) { assert.ok(a.up() > 0.95, 'upright'); assert.ok(a.kind === 'heli' || a.kind === 'plane' || a.kind === 'jet' || a.body.translation().y < (a.kind === 'bus' ? 1.3 : 0.9) && a.body.translation().y > 0.3, `${a.body.translation().y}`) }
     assert.ok(g.canRide() || g.cars[0].body.translation().x - g.me.pos.x < 30, 'an auto is close')
     for (const w of g.walkers) { assert.ok(w.points.length > 1, 'has a way to go'); assert.ok(w.who.pos.y > -0.1 && w.who.pos.y < 0.6, `person at ${w.who.pos.y}`) }
     const low = g.props.filter((p) => p.track.p1.y < 0.03); assert.equal(low.length, 0)

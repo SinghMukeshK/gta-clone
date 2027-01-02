@@ -6,6 +6,8 @@ import { Track, RAIL, DECK } from './rail.ts'
 import { buildNorthLine } from './northline.ts'
 import type { CityData } from './city.ts'
 import type { Person } from './person.ts'
+import { CHAIRS, FLOOR, SIT, cabDoor, carriage, display, eyeRoom, room, screens, type Style } from './carriage.ts'
+import { glowing } from './villa.ts'
 
 /** Two long-distance trains at Mumbai Central, on both sides of the same platform: the Rajdhani and the Vande Bharat. The player can drive them, north and back. */
 const PITCH = 24, LONG = PITCH - 0.5, NOSE = 5.2, LOCO = 20.5, UP = new THREE.Vector3(0, 1, 0), BOTTOM = 0.55, TOP = 4.05, WIDE = 1.62
@@ -13,16 +15,18 @@ type V3 = [number, number, number]
 export type Coach = { x: number; z: number; yaw: number; long: number }
 type Part = { mesh: THREE.InstancedMesh; on: { k: number; ahead: number; back: boolean }[] }
 const BRAKE = 2.2 // m/s²
+/** Somebody inside the train: in which coach, where in it, and which way they look, all measured in the coach. */
+export type Aboard = { k: number; x: number; z: number; yaw: number; /** the seat, -1 on their feet */ seat: number; walk: number }
 
 const within = (x: number, z: number, r: number[]) => { let on = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ax = r[i] / 10, az = r[i + 1] / 10, bx = r[j] / 10, bz = r[j + 1] / 10; if (az > z !== bz > z && x < (bx - ax) * (z - az) / (bz - az) + ax) on = !on } return on }
 
 /** A train that can be driven. Its place is measured along its track, from the end at the station to the end of the train that is nearest to it. */
 export class Express {
     s: number; speed = 0 /* m/s, northwards */; /** the cab that is used: 1 in the north, -1 at the station end */ cab: 1 | -1 = 1
-    coaches: Coach[] = []; parts: Part[] = []; bodies: RAPIER.RigidBody[] = []; say = ''
+    coaches: Coach[] = []; parts: Part[] = []; bodies: RAPIER.RigidBody[] = []; say = ''; /** what is drawn while the player is inside, instead of the outside */ inner: Part[] = []; board: { say(text: string): void } | null = null; private opened = false
     private turned = 0; private told = 0; private shown = NaN; private free = true
-    readonly name: string; readonly colour: string; readonly top: number; readonly gain: number; readonly track: Track; readonly home: number; readonly long: number; private decks: number[][]; /** middle of each coach, from the end of the train, and its length */ private row: [number, number][]
-    constructor(o: { name: string; colour: string; top: number; gain: number; track: Track; home: number; long: number; row: [number, number][]; decks: number[][] }) { this.name = o.name; this.colour = o.colour; this.top = o.top; this.gain = o.gain; this.track = o.track; this.home = this.s = o.home; this.long = o.long; this.row = o.row; this.decks = o.decks; this.lay() }
+    readonly name: string; readonly colour: string; readonly top: number; readonly gain: number; readonly track: Track; readonly home: number; readonly long: number; readonly style: Style; /** the first and the last coach for passengers */ readonly cars: [number, number]; /** seconds it still waits before it drives on by itself */ wait = 0; private decks: number[][]; /** middle of each coach, from the end of the train, and its length */ private row: [number, number][]
+    constructor(o: { name: string; colour: string; top: number; gain: number; track: Track; home: number; long: number; row: [number, number][]; decks: number[][]; style: Style; cars: [number, number] }) { this.style = o.style; this.cars = o.cars; this.name = o.name; this.colour = o.colour; this.top = o.top; this.gain = o.gain; this.track = o.track; this.home = this.s = o.home; this.long = o.long; this.row = o.row; this.decks = o.decks; this.lay() }
     /** As far as it can go. */
     get last() { return this.track.length - this.long - 25 }
     get away() { return Math.abs(this.s - this.home) > 0.5 }
@@ -51,12 +55,40 @@ export class Express {
     }
     /** How far this point is from its side; Infinity beyond its ends. */
     beside(p: { x: number; z: number }) { let best = Infinity; for (const c of this.coaches) { const dx = p.x - c.x, dz = p.z - c.z, s = Math.sin(c.yaw), k = Math.cos(c.yaw); if (Math.abs(dx * s + dz * k) < c.long / 2 + 0.5) best = Math.min(best, Math.abs(dx * k - dz * s) - WIDE) } return best }
-    /** Where one can step out: a platform beside the coaches behind the cab. */
-    door() { const row = this.cab > 0 ? [...this.coaches].reverse() : this.coaches; for (const c of row.slice(0, 2)) for (const along of [0, 6, -6]) for (const o of [3.9, -3.9, 4.8, -4.8]) { const s = Math.sin(c.yaw), k = Math.cos(c.yaw), x = c.x + k * o + s * along, z = c.z - s * o + k * along; if (this.decks.some((d) => within(x, z, d))) return new THREE.Vector3(x, DECK + 0.03, z) } return null }
+    /** The coach beside this point. */
+    coachAt(p: { x: number; z: number }) { let best = 0, least = Infinity; this.coaches.forEach((c, i) => { const d = Math.max(0, Math.abs((p.x - c.x) * Math.sin(c.yaw) + (p.z - c.z) * Math.cos(c.yaw)) - c.long / 2); if (d < least) { least = d; best = i } }); return best }
+    /** Drives by itself, for passengers: out to the end of the line, a stop, and back to the station. */
+    cruise() {
+        if (Math.abs(this.speed) < 0.05 && this.wait > 0) { this.speed = 0; if ((this.wait -= STEP) <= 0 && (this.cab > 0 ? this.last - this.s : this.s - this.home) < 0.2) this.cab = -this.cab as 1 | -1; return }
+        this.drive(1); if (!this.speed && this.wait <= 0) { this.wait = 14; this.say = this.cab > 0 ? 'The end of the line. The train goes back in a moment' : 'Mumbai Central. Walk to a door to get out' } else if (this.speed) this.say = ''
+    }
+    /** From a place inside a coach to the city, on its floor; and back. */
+    out(k: number, x: number, z: number) { const c = this.coaches[k], s = Math.sin(c.yaw), o = Math.cos(c.yaw); return new THREE.Vector3(c.x + x * o + z * s, RAIL + FLOOR, c.z - x * s + z * o) }
+    into(k: number, p: { x: number; z: number }) { const c = this.coaches[k], a = p.x - c.x, b = p.z - c.z, s = Math.sin(c.yaw), o = Math.cos(c.yaw); return { x: a * o - b * s, z: a * s + b * o } }
+    eyes(z: number) { return eyeRoom(this.style, z) }
+    /** In by the door that is closest to this point. */
+    enter(p: { x: number; z: number }): Aboard { const k = clamp(this.coachAt(p), ...this.cars), q = this.into(k, p), side = q.x < 0 ? -1 : 1; return { k, x: side * 0.9, z: q.z < 0 ? -10.4 : 10.4, yaw: q.z < 0 ? 0 : Math.PI, seat: -1, walk: 0 } }
+    /** From the cab through the door behind it. */
+    behind(): Aboard { const north = this.cab > 0; return { k: this.cars[north ? 1 : 0], x: 0, z: north ? -10.2 : 10.2, yaw: north ? 0 : Math.PI, seat: -1, walk: 0 } }
+    /** A step on foot inside: x and z along the coach, in metres. One slides along the seats, and goes through to the next coach. */
+    stroll(a: Aboard, dx: number, dz: number) {
+        const ends = [a.k === this.cars[1] ? -11 : -99, a.k === this.cars[0] ? 11 : 99]; let z = clamp(a.z + dz, ends[0], ends[1]); const [lo, hi] = room(this.style, z); if (a.x < lo - 0.02 || a.x > hi + 0.02) { z = a.z; a.x += Math.sign((lo + hi) / 2 - a.x) * Math.abs(dz) } // not in line with the way through yet
+        const [l, h] = room(this.style, z); a.x = a.x + dx < l || a.x + dx > h ? clamp(a.x + dx, Math.min(l, a.x), Math.max(h, a.x)) : a.x + dx; a.z = z
+        if (z > PITCH / 2) { a.k--; a.z -= PITCH } else if (z < -PITCH / 2) { a.k++; a.z += PITCH }
+    }
+    /** The door to the driver, when one stands at it: 1 in the north, -1 at the station end. */
+    cabHere(a: Aboard): 0 | 1 | -1 { return a.seat >= 0 ? 0 : a.k === this.cars[1] && a.z < -10.1 ? 1 : a.k === this.cars[0] && a.z > 10.1 ? -1 : 0 }
+    /** A free seat close by, rather one at the window. */
+    chair(a: Aboard) { let best = -1, least = Infinity; CHAIRS[this.style].forEach((c, i) => { const far = Math.hypot(c.x - a.x, c.z - a.z), d = far - (Math.abs(c.x) > 1 ? 0.6 : 0); if (!c.taken && far < 1.25 && d < least) { least = d; best = i } }); return best }
+    seat(i: number) { return { ...CHAIRS[this.style][i], y: RAIL + SIT } }
+    /** Shows the inside instead of the outside, or the other way round. */
+    open(on: boolean) { if (on === this.opened) return; this.opened = on; for (const p of this.parts) p.mesh.visible = !on; for (const p of this.inner) p.mesh.visible = on; this.shown = NaN }
+    /** Where one can step out: a platform beside the coaches behind the cab, or beside this one. */
+    door(k = -1) { const row = k >= 0 ? [this.coaches[k]] : this.cab > 0 ? [...this.coaches].reverse() : this.coaches; for (const c of row.slice(0, 2)) for (const along of [0, 6, -6]) for (const o of [3.9, -3.9, 4.8, -4.8]) { const s = Math.sin(c.yaw), k = Math.cos(c.yaw), x = c.x + k * o + s * along, z = c.z - s * o + k * along; if (this.decks.some((d) => within(x, z, d))) return new THREE.Vector3(x, DECK + 0.03, z) } return null }
     /** Draws it where it is now. */
     draw() {
         if (this.shown === this.s) return; this.shown = this.s; const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1)
-        for (const { mesh, on } of this.parts) { on.forEach(({ k, ahead, back }, i) => { const c = this.coaches[k]; mesh.setMatrixAt(i, m.compose(p.set(c.x + Math.sin(c.yaw) * ahead, RAIL, c.z + Math.cos(c.yaw) * ahead), q.setFromAxisAngle(UP, c.yaw + (back ? Math.PI : 0)), one)) }); mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere() }
+        for (const { mesh, on } of this.opened ? this.inner : this.parts) { on.forEach(({ k, ahead, back }, i) => { const c = this.coaches[k]; mesh.setMatrixAt(i, m.compose(p.set(c.x + Math.sin(c.yaw) * ahead, RAIL, c.z + Math.cos(c.yaw) * ahead), q.setFromAxisAngle(UP, c.yaw + (back ? Math.PI : 0)), one)) }); mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere() }
     }
 }
 /** A cut through a train: where, half its width, and its height. */
@@ -131,7 +163,7 @@ function wayNorth(rails: number[][][], local: Track[], x: number, z: number) {
 export function buildExpress(scene: THREE.Object3D, world: RAPIER.World, data: CityData) {
     const flat = (r: number[]) => { const o: number[][] = []; for (let i = 0; i < r.length; i += 2) o.push([r[i] / 10, r[i + 1] / 10]); return o }, rails = data.rails.map(flat), local = data.lines.map((l) => new Track(flat(l))), decks = data.platforms.filter((p) => p.n === 'Mumbai Central').map((p) => p.p)
     const east = wayNorth(rails, local, -964, -4014), west = wayNorth(rails, local, -983.4, -4014), row = (from: number) => Array.from({ length: 8 }, (_, k): [number, number] => [from + (k + 0.5) * PITCH, LONG])
-    const raj = new Express({ name: 'Rajdhani Express', colour: '#c0212b', top: 130 / 3.6, gain: 0.95, track: east, home: 14, long: LOCO * 2 + 1 + 8 * PITCH, row: [[LOCO / 2, LOCO], ...row(LOCO + 0.5), [LOCO * 1.5 + 1 + 8 * PITCH, LOCO]], decks }), vande = new Express({ name: 'Vande Bharat Express', colour: '#2f7be0', top: 160 / 3.6, gain: 1.35, track: west, home: 7, long: NOSE * 2 + 8 * PITCH, row: row(NOSE), decks }), trains = [raj, vande]
+    const raj = new Express({ name: 'Rajdhani Express', colour: '#c0212b', top: 130 / 3.6, gain: 0.95, track: east, home: 14, long: LOCO * 2 + 1 + 8 * PITCH, row: [[LOCO / 2, LOCO], ...row(LOCO + 0.5), [LOCO * 1.5 + 1 + 8 * PITCH, LOCO]], decks, style: 'berths', cars: [1, 8] }), vande = new Express({ name: 'Vande Bharat Express', colour: '#2f7be0', top: 160 / 3.6, gain: 1.35, track: west, home: 7, long: NOSE * 2 + 8 * PITCH, row: row(NOSE), decks, style: 'seats', cars: [0, 7] }), trains = [raj, vande]
 
     for (const t of trains) { t.coaches.forEach((c, i) => { const body = world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), solid = (d: RAPIER.ColliderDesc, y: number, ahead = 0) => world.createCollider(d.setTranslation(0, y, ahead).setFriction(0.4).setCollisionGroups(GROUP.world), body); solid(RAPIER.ColliderDesc.cuboid(WIDE + 0.03, 1.95, c.long / 2 + 0.2), 2.1); const end = t === vande ? i === 0 ? 1 : i === 7 ? -1 : 0 : 0; if (end) { solid(RAPIER.ColliderDesc.cuboid(1.3, 1.1, 2), 1.5, end * (LONG / 2 + 2)); solid(RAPIER.ColliderDesc.cuboid(0.9, 0.5, 0.6), 1, end * (LONG / 2 + NOSE - 0.6)) } t.bodies.push(body) }); t.place() }
     const glass = new THREE.MeshStandardMaterial({ color: 0x1d2831, roughness: 0.2, metalness: 0.35, emissive: 0xffe2a8, emissiveIntensity: 0 }), light = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3d6, emissiveIntensity: 0.25 }), names = [words('RAJDHANI EXPRESS', '#ffffff'), words('VANDE BHARAT EXPRESS', '#174a9c')], gloss = painted.clone(); gloss.roughness = 0.42
@@ -140,6 +172,13 @@ export function buildExpress(scene: THREE.Object3D, world: RAPIER.World, data: C
     for (const [look, t, at, name] of [[RED, raj, all(1, 9), names[0]], [BLUE, vande, all(0, 8), names[1]]] as const) { const c = coach(look); show(t, join(c.body), gloss, at); show(t, join(c.panes), glass, at); show(t, both(1.55), name, at) }
     { const e = engine(), at = [...all(0, 1), ...all(9, 10)]; show(raj, join(e.body), gloss, at); show(raj, join(e.panes), glass, at); show(raj, join(e.lamps), light, at) }
     { const n = nose(), at = [{ k: 0, ahead: LONG / 2, back: false }, { k: 7, ahead: -LONG / 2, back: true }]; show(vande, join(n.body), gloss, at); show(vande, join(n.lamps), light, at) }
+    // the inside, seen only by who is in there
+    const warm = { value: 0.5 }, skin = glowing(warm), people = glowing({ value: 0.3 }), clear = new THREE.MeshStandardMaterial({ color: 0xbfd6e0, transparent: true, opacity: 0.16, roughness: 0.1, depthWrite: false }), bulbs = new THREE.MeshBasicMaterial({ color: 0xfffaf0 })
+    for (const [t, l] of [[raj, RED], [vande, BLUE]] as const) {
+        const put = (g: THREE.BufferGeometry, m: THREE.Material, on: Part['on']) => { const mesh = new THREE.InstancedMesh(g, m, on.length); mesh.visible = false; mesh.castShadow = m === skin; mesh.receiveShadow = m === skin || m === people; scene.add(mesh); t.inner.push({ mesh, on }) }, step = (LONG - 5.2) / l.panes, cars = all(t.cars[0], t.cars[1] + 1), sign = display()
+        for (const { geo, kind } of carriage(t.style, l.panes, step * (l.glassy ? 0.93 : 0.7), l.glassy ? 0.84 : 0.72)) put(geo, { glow: skin, people, glass: clear, lamp: bulbs }[kind], cars)
+        for (const g of screens(t.style)) put(g, sign.material, cars); put(cabDoor(1), skin, all(t.cars[0], t.cars[0] + 1)); put(cabDoor(-1), skin, all(t.cars[1], t.cars[1] + 1)); t.board = sign
+    }
     for (const t of trains) t.draw()
     const north = buildNorthLine(scene, rails, west, Math.min(...data.boxes.map((b) => b[1])) / 10 - 8)
     return {
@@ -147,7 +186,7 @@ export function buildExpress(scene: THREE.Object3D, world: RAPIER.World, data: C
         /** The train beside this point, close enough to get in, when it stands. */
         at(p: { x: number; z: number }) { const near = trains.filter((t) => !t.speed).map((t) => ({ t, d: t.beside(p) })).sort((a, b) => a.d - b.d)[0]; return near && near.d < 2.6 ? near.t : null },
         draw() { for (const t of trains) t.draw() },
-        night(k: number) { glass.emissiveIntensity = k * 0.9; light.emissiveIntensity = 0.25 + k * 2.4; north.night(k) },
+        night(k: number) { warm.value = 0.5 + k * 0.15; glass.emissiveIntensity = k * 0.9; light.emissiveIntensity = 0.25 + k * 2.4; north.night(k) },
         /** For the map. */
         places() { return trains.map((t) => Object.assign(t.coaches.flatMap((c) => [c.x, c.z]), { colour: t.colour })) },
     }
