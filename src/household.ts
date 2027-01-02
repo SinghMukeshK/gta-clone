@@ -17,6 +17,8 @@ export const DESK: { name: string; pay: number; hours: number; steps: Step[] }[]
     { name: 'Taxi accounts', pay: 80, hours: 2, steps: [{ text: 'Shanti Kaki’s fares of this week.', press: 'type the numbers', short: 'Type', times: 10 }, { text: 'The computer adds them up.', press: 'save the sheet', short: 'Save', wait: [2, 3.3, 4.5] }, { text: 'Now the fuel bills.', press: 'type', short: 'Type', times: 6 }, { text: 'Everything adds up.', press: 'send it', short: 'Send' }] },
     { name: 'Design a film poster', pay: 130, hours: 3, steps: [{ text: 'A train, a hero, a sunset.', press: 'draw', short: 'Draw', times: 12 }, { text: 'The colours flow in. Stop when they look right.', press: 'stop', short: 'Stop', wait: [2.4, 3.3, 4.3] }, { text: 'The title, in large letters.', press: 'type', short: 'Type', times: 8 }, { text: 'It is being sent.', press: 'finish', short: 'Finish', wait: [1.8, 2.9, 4] }] },
 ]
+/** For the family's story: no pay. */
+export const SEARCH: { name: string; steps: Step[] } = { name: 'Who is Mr Mogra?', steps: [{ text: 'Type his name.', press: 'type', short: 'Type', times: 7 }, { text: 'Hundreds of pages. Stop at the one about his towers.', press: 'stop', short: 'Stop', wait: [1.8, 3, 4] }, { text: 'Two towers without a permit!', press: 'send it to Anu', short: 'Send' }] }
 export const SHIFTS = 3 // as many of these a day
 
 /** What a dent needs: more hammering the worse it is. */

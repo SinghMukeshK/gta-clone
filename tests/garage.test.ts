@@ -16,7 +16,7 @@ const at = (to: THREE.Vector3) => { const g = new Game(new THREE.Scene(), buildC
 const stands = (g: Game, v: Game['cars'][number]) => { const p = v.body.translation(); assert.ok(g.cars.includes(v), 'there'); assert.ok(flat(p, v.base!.at) < 0.3, `${v.kind} moved ${flat(p, v.base!.at)}`); assert.ok(v.up() > 0.99 && p.y > 0.2 && p.y < 1.4, `${v.kind} ${v.up()} ${p.y}`); assert.equal(v.harm, 0) }
 
 test('the garage: ten cars of ten colours and five bikes, each in its place', () => {
-    const g = at(villaAt(0, 0, 31)), all = g.fleet.filter((v) => v.kind !== 'bus'), cars = all.filter((v) => v.kind !== 'bike'), bikes = all.filter((v) => v.kind === 'bike')
+    const g = at(villaAt(0, 0, 31)), all = g.fleet.slice(0, 15), cars = all.filter((v) => v.kind !== 'bike'), bikes = all.filter((v) => v.kind === 'bike')
     assert.equal(cars.length, 10); assert.equal(new Set(cars.map((v) => v.paintColour)).size, 10); assert.equal(bikes.length, 5); assert.equal(new Set(bikes.map((v) => v.paintColour)).size, 5); for (const v of all) stands(g, v)
     for (const a of all) for (const b of all) if (a !== b) assert.ok(!a.touches(b), 'room between them')
     assert.match(g.place.home!.room(villaAt(0, 0.1, -19)), /Garage/); for (const v of all) { const p = v.body.translation(), near = (x: number, y: number, z: number, most: number) => g.world.castRay(new RAPIER.Ray({ x: p.x, y: p.y + 1.4, z: p.z }, { x, y, z }), most, true, undefined, GROUP.onlyWorld); assert.ok(near(0, 1, 0, 3), 'a roof over it'); const s = Math.sin(v.base!.yaw), c = Math.cos(v.base!.yaw); const hits = [near(s, 0, c, 25), near(-s, 0, -c, 6), near(c, 0, -s, 42), near(-c, 0, s, 42)].filter(Boolean).length; assert.ok(hits >= 3 /* in front there may be an open doorway */, `walls around the ${v.kind} at ${g.fleet.indexOf(v)}: ${hits}`) } assert.ok(g.fleet.filter((v) => v.kind === 'bus').every((v) => !g.cars.includes(v)), 'the buses are far away')
@@ -24,7 +24,7 @@ test('the garage: ten cars of ten colours and five bikes, each in its place', ()
 
 test('each of them can be driven out through the side gate', () => {
     const g = at(villaAt(0, 0, 31))
-    for (const v of g.fleet.filter((v) => v.kind !== 'bus')) {
+    for (const v of g.fleet.slice(0, 15)) {
         g.driving = true; g.car = v; g.me.ride(); const way = [v.base!.at.clone().add(villaAt(0, 0, -16.2).sub(villaAt(0, 0, -20.4))), villaAt(25, 0, -14.1), villaAt(31, 0, -14.1)]; let next = 0, back = 0, t = 0
         for (; t < 60 * 45 && next < 3; t++) { const p = v.body.translation(), to = way[next]; if (flat(p, to) < (next ? 2 : 1)) { next++; continue } let d = towards(p, to) - v.yaw(); d = Math.atan2(Math.sin(d), Math.cos(d)); if (back > 0) { back--; g.step({ ...idle(), z: -1, x: Math.sign(d) }); continue } if (t > 60 && t % 120 === 0 && Math.abs(v.speed) < 0.3) back = 50; g.step({ ...idle(), z: v.speed < 3 ? 1 : 0, x: -Math.max(-1, Math.min(1, d * 2)) }) }
         assert.equal(next, 3, `${v.kind} got to ${JSON.stringify(v.body.translation())}`); assert.ok(v.up() > 0.9); assert.ok(v.harm < 0.3, `${v.kind} harm ${v.harm}`)

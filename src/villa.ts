@@ -4,11 +4,14 @@ import { Batch, join, painted, WHITE, type Piece } from './mesh.ts'
 import { paint } from './props.ts'
 import type { CityData } from './city.ts'
 import { makeStove } from './kitchen.ts'
+import { BAYS, GATES, LAND, buildGrounds } from './grounds.ts'
+import { STABLE, STALLS, YARD, buildStable } from './stable.ts'
+import { BRIDGE, HOUSE, HOUSE_BEDS, buildHouse, houseRoom } from './house.ts'
 import { BEDS, STOVE, fillRooms, roomAt, type Lists } from './rooms.ts'
 
 /**
  * The Golden Villa, across Marine Drive from the taxi stand. Its measures are those of the 3D model it was made from (Golden_Villa.glb),
- * with x along the front, z out to the sea; K makes a unit of the model a length in the city. Its garden is narrower than in the model.
+ * with x along the front, z out to the sea; K makes a unit of the model a length in the city. Its garden is narrower than in the model; the land beside it is in grounds.ts.
  */
 const KERB = 0.14, K = 0.82, NAME = 'Golden Villa', AT = { x: -456.7, z: -108.15 }, YAW = Math.atan2(-0.98881, -0.14919), SIN = Math.sin(YAW), COS = Math.cos(YAW)
 const SIDE = 23.8, BACK = -23.5, FRONT = 27.5, EDGE = 0.75 // the walls, and how far their posts reach out
@@ -25,26 +28,30 @@ const bay = (i: number) => -11.65 + i * 3.5, stand = (i: number) => -21.7 + i * 
 
 const out = (x: number, z: number) => ({ x: AT.x + (x * COS + z * SIN) * K, z: AT.z + (z * COS - x * SIN) * K })
 const into = (x: number, z: number) => { const a = x - AT.x, b = z - AT.z; return { x: (a * COS - b * SIN) / K, z: (a * SIN + b * COS) / K } }
-const ring = (x0: number, z0: number, x1: number, z1: number) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].flatMap(([x, z]) => { const p = out(x, z); return [Math.round(p.x * 10), Math.round(p.z * 10)] })
+const outline = (p: number[][]) => p.flatMap(([x, z]) => { const q = out(x, z); return [Math.round(q.x * 10), Math.round(q.z * 10)] }), ring = (x0: number, z0: number, x1: number, z1: number) => outline([[x0, z0], [x1, z0], [x1, z1], [x0, z1]])
 
-/** Makes room for the villa in the city: the block that stood there goes, with the drive around it. Doing it twice changes nothing. */
+/** Whether a point, in the measures of the villa, is on its grounds: those around the house, or the land beside it. */
+const onGrounds = (x: number, z: number, by = 0) => Math.abs(x) < SIDE + EDGE + by && z > BACK - EDGE - by && z < FRONT + EDGE + by || x > LAND.north - EDGE - by && x < (z < BACK ? LAND.far + EDGE + by : LAND.south) && z > LAND.east - EDGE - by && z < LAND.west + EDGE + by
+
+/** Makes room for the villa in the city: the blocks that stood there go, with the lanes between them. Doing it twice changes nothing. */
 export function clearPlot(data: CityData) {
     if (data.villa) return
-    const inside = (x: number, z: number, by = 0) => { const p = into(x / 10, z / 10); return Math.abs(p.x) < SIDE + EDGE + by && p.z > BACK - EDGE - by && p.z < FRONT + EDGE + by }
+    const inside = (x: number, z: number, by = 0) => { const p = into(x / 10, z / 10); return onGrounds(p.x, p.z, by) }
     for (const t of data.tiles) {
         t.homes = t.homes.filter(({ p }) => { let x = 0, z = 0; for (let i = 0; i < p.length; i += 2) { x += p[i]; z += p[i + 1] } return !inside(x / p.length * 2, z / p.length * 2) })
         t.things = t.things.filter(([x, z]) => !inside(x, z, 0.5)).map((o) => { const p = into(o[0] / 10, o[1] / 10); if (p.z < FRONT || p.z > FRONT + 6 || Math.abs(p.x) > 5) return o; const q = out(p.x < 0 ? -8 : 8, p.z); return [Math.round(q.x * 10), Math.round(q.z * 10), ...o.slice(2)] }) // nothing stands in front of the gate
     }
     for (const t of data.tiles) t.things = t.things.map((o) => { const p = into(o[0] / 10, o[1] / 10); if (p.x < SIDE || p.x > 34 || p.z < DRIVE[0] - 1.5 || p.z > DRIVE[1] + 1.5) return o; const q = out(p.x, -7.8); return [Math.round(q.x * 10), Math.round(q.z * 10), ...o.slice(2)] }) // nor at the way out of the garage
+    for (const t of data.tiles) t.things = t.things.map((o) => { const p = into(o[0] / 10, o[1] / 10); if (p.x < SIDE || p.x > 34 || Math.abs(p.z - YARD.z) > YARD.half + 1.2) return o; const q = out(p.x, YARD.z - YARD.half - 2.2); return [Math.round(q.x * 10), Math.round(q.z * 10), ...o.slice(2)] }) // nor at the gate of the garage behind
     data.roads = data.roads.filter((r) => r.k !== 'service' || !r.p.some((x, i) => i % 2 === 0 && inside(x, r.p[i + 1])))
     const S = data.tile * 10, home = data.tiles.find((t) => t.x === Math.floor(AT.x * 10 / S) && t.z === Math.floor(AT.z * 10 / S))!
-    const o = SIDE + 0.2, w = WING + 0.2; home.homes.push({ p: [[-o, BACK - 0.2], [o, BACK - 0.2], [o, BEHIND], [w, BEHIND], [w, 5.7], [-w, 5.7], [-w, BEHIND], [-o, BEHIND]].flatMap(([x, z]) => { const p = out(x, z); return [Math.round(p.x * 10), Math.round(p.z * 10)] }), f: 4, s: 0, c: 'f6f7fa', own: 1 })
+    const o = SIDE + 0.2, w = WING + 0.2; home.homes.push({ p: [[-o, BACK - 0.2], [o, BACK - 0.2], [o, BEHIND], [w, BEHIND], [w, 5.7], [-w, 5.7], [-w, BEHIND], [-o, BEHIND]].flatMap(([x, z]) => { const p = out(x, z); return [Math.round(p.x * 10), Math.round(p.z * 10)] }), f: 4, s: 0, c: 'f6f7fa', own: 1 }, { p: ring(HOUSE.x0, HOUSE.z0, HOUSE.end, HOUSE.z1), f: 2, s: 0, c: 'f0c06a', own: 1 })
     const gate = out(0, 20); data.places.unshift({ name: NAME, x: Math.round(gate.x * 10), z: Math.round(gate.z * 10) })
-    data.villa = { lawn: ring(-SIDE - EDGE, BACK - EDGE, SIDE + EDGE, FRONT + EDGE), path: ring(-3.1, 6, 3.1, FRONT + EDGE), pool: ring(POOL.x0, POOL.z0, POOL.x1, POOL.z1) }
+    data.villa = { lawn: outline([[SIDE + EDGE, BACK - EDGE], [SIDE + EDGE, FRONT + EDGE], [LAND.north - EDGE, FRONT + EDGE], [LAND.north - EDGE, LAND.east - EDGE], [LAND.far + EDGE, LAND.east - EDGE]]), paths: [ring(-3.1, 6, 3.1, FRONT + EDGE), ring(GATES.sea - 3, GATES.lane - 3, GATES.sea + 3, FRONT + EDGE), ring(LAND.north - EDGE, GATES.lane - 3, GATES.sea - 3, GATES.lane + 3), ring(LAND.north + 2.5, LAND.east + 2.5, GATES.sea + 3, GATES.lane - 3), ring(STABLE.x0, STABLE.z0, LAND.far + EDGE, STABLE.z1)], pool: ring(POOL.x0, POOL.z0, POOL.x1, POOL.z1) }
 }
 
 /** Paint that shines a little by itself, for the rooms and for who is in them: cheaper than lamps that light the whole city. */
-function glowing(strength: { value: number }) {
+export function glowing(strength: { value: number }) {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
     m.onBeforeCompile = (s) => { s.uniforms.uGlow = strength; s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, aside = (viewMatrix * vec4(0.8, 0.0, 0.6, 0.0)).xyz; totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.86, 0.66) * uGlow * (0.8 + 0.16 * dot(normal, up) + 0.1 * dot(normal, aside)) + diffuseColor.rgb * vec3(0.17, 0.18, 0.2) * max(0.0, -dot(normal, up)); }') }
     m.customProgramCacheKey = () => 'glowing'; m.userData.glow = true; return m
@@ -65,13 +72,13 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
     // The grounds: a lawn that covers the old drive, and the paving
     const W = (SIDE + EDGE) * 2, D = FRONT - BACK + EDGE * 2, mid = (FRONT + BACK) / 2; box(P, 0x4f8a3c, 0, -0.11, mid, W, 0.28, D); solid(0, -0.195, mid, W, 0.5, D)
     const floor = new Batch(); for (const [x0, z0, x1, z1] of [[-3.1, 6.5, 3.1, FRONT + EDGE], [3.1, 6.45, 13.45, 15.95], [-10.2, 6.5, -3.1, 9.2], [3.1, 15.95, 13.45, 18]]) floor.flat([[x0, z0, x1, z0, x1, z1, x0, z1].map((v) => v * 10)], 0.055, 2.6, WHITE)
-    const bricks = new THREE.MeshStandardMaterial({ roughness: 0.78, map: paint(256, 256, (c) => { c.fillStyle = '#b5b8bd'; c.fillRect(0, 0, 256, 256); for (let y = 0; y < 8; y++) for (let x = -1; x < 4; x++) { const g = 196 + (x * 37 + y * 53 & 31); c.fillStyle = `rgb(${g},${g + 1},${g + 4})`; c.fillRect(x * 64 + (y % 2 ? 34 : 2), y * 32 + 2, 60, 28) } }, [1, 1]) }); all.add(floor.mesh(bricks))
+    const bricks = new THREE.MeshStandardMaterial({ roughness: 0.78, map: paint(256, 256, (c) => { c.fillStyle = '#b5b8bd'; c.fillRect(0, 0, 256, 256); for (let y = 0; y < 8; y++) for (let x = -1; x < 4; x++) { const g = 196 + (x * 37 + y * 53 & 31); c.fillStyle = `rgb(${g},${g + 1},${g + 4})`; c.fillRect(x * 64 + (y % 2 ? 34 : 2), y * 32 + 2, 60, 28) } }, [1, 1]) })
 
     // The wall around it, and the gate, which stands open
     const wall = (x0: number, z0: number, x1: number, z1: number) => { const x = (x0 + x1) / 2, z = (z0 + z1) / 2, w = Math.abs(x1 - x0) + 0.6, d = Math.abs(z1 - z0) + 0.6; block(white, x, 1, z, w, 2, d); box(gold, 0, x, 2.08, z, w + 0.08, 0.18, d + 0.08); box(gold, 0, x, 0.55, z, w + 0.06, 0.12, d + 0.06) }
-    for (const s of [-1, 1]) { wall(s * 5.4, FRONT, s * SIDE, FRONT); wall(s * SIDE, BEHIND + 0.5, s * SIDE, FRONT) }
+    for (const s of [-1, 1]) wall(s * 5.4, FRONT, s * SIDE, FRONT); wall(SIDE, BEHIND + 0.5, SIDE, FRONT) // on the other side the land goes on
     const post = (x: number, z: number, w = 1.2, h = 2.6, r = 0.38) => { block(white, x, h / 2, z, w, h, w); box(gold, 0, x, h + 0.1, z, w * 1.13, w / 6, w * 1.13); box(gold, 0, x, h * 0.4, z, w * 1.08, w / 10, w * 1.08); orb(gold, 0, x, h + w / 6 + r * 0.9, z, r) }
-    for (const s of [-1, 1]) { for (const z of [-4, 5, 14]) post(s * SIDE, z); for (const x of [10.5, 17.2, SIDE]) post(s * x, FRONT); post(s * 4.6, FRONT, 2.2, 4.81, 0.7) }
+    for (const z of [-4, 5, 14]) post(SIDE, z); for (const s of [-1, 1]) { for (const x of [10.5, 17.2, SIDE]) post(s * x, FRONT); post(s * 4.6, FRONT, 2.2, 4.81, 0.7) }
     for (const s of [-1, 1]) {
         const t = s < 0 ? 1.38 : Math.PI - 1.38, ux = -s * 0.19, uz = -0.982, on = (d: number): [number, number] => [s * 3.6 + ux * d, FRONT - 0.5 + uz * d], [mx, mz] = on(1.8)
         for (const [y, h] of [[0.25, 0.16], [1.3, 0.12], [2.35, 0.16]]) box(gold, 0, mx, y, mz, 3.6, h, 0.12, t); for (let i = 0; i <= 10; i++) { const [x, z] = on(i * 0.36); box(gold, 0, x, 1.3, z, 0.1, 2.24, 0.1, t) } orb(gold, 0, mx, 1.3, mz, 0.28); solid(mx, 1.3, mz, 3.6, 2.3, 0.14, t)
@@ -79,7 +86,7 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
         for (const z of [11.2, 15, 18.8, 22.6]) { tube(P, grey, s * 3.55, 1.35, z, 0.1, 2.7); orb(lamps, 0, s * 3.55, 2.8, z, 0.28); round(s * 3.55, 1.5, z, 0.14, 3) }
     }
 
-    const fleet = [...CARS.map(([kind, colour], i) => ({ kind, colour: colour as number, at: villaAt(bay(i), 0.06, -20.4), yaw: YAW })), ...BIKES.map((colour, i) => ({ kind: 'bike' as const, colour, at: villaAt(stand(i), 0.06, -20.9), yaw: YAW }))]
+    const fleet = [...CARS.map(([kind, colour], i) => ({ kind, colour: colour as number, at: villaAt(bay(i), 0.06, -20.4), yaw: YAW })), ...BIKES.map((colour, i) => ({ kind: 'bike' as const, colour, at: villaAt(stand(i), 0.06, -20.9), yaw: YAW })), ...STALLS.map(({ kind, colour, x, z }) => ({ kind, colour, at: villaAt(x, 0.06, z), yaw: YAW + Math.PI / 2 }))]
 
     // The house
     const inside: Piece[] = [], cream = 0xf6ecd9, UP = T - U, WINGS = [-18.3, -15.2, 15.2, 18.3].flatMap((x) => [[x, 6.85, 2.1, 2.5], [x, 2.45, 2.1, 2.6]]), HIGHER = [-9.8, -6.8, 6.8, 9.8].map((x) => [x, 6.85 + UP, 2.1, 2.5]), CUT = [[-9.8, 6.85, 2.1, 2.5], [-6.8, 6.85, 2.1, 2.5], [6.8, 6.85, 2.1, 2.5], [9.8, 6.85, 2.1, 2.5], [-9.8, 2.45, 2.1, 2.6], [-6.8, 2.45, 2.1, 2.6], [7.2, 2.6, 1.6, 1.8]], SIDES = [-6.5, -2.5, 1.5].flatMap((z) => [[z, 6.85, 2.1, 2.5], [z, 2.45, 2, 2.4]])
@@ -92,7 +99,7 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
     }
     // outside white, inside cream; with the windows and the two doors in front
     const coats = (s: number): [number, number, Piece[], number][] => [[s * 0.08, 0.16, P, white], [s * 0.24, 0.16, inside, cream]]
-    pierced('x', 5.5, -WING, WING, 0, 9.2, [...CUT, ...WINGS, [0, 1.9, 2.8, 3.3], [0, 6.11, 2.6, 2.98]], coats(-1), -0.32, 0); pierced('x', -10.5, -WING, WING, 0, 9.2, [[2.3, G + 1.35, 1.5, 2.7]], coats(1), 0, 0.32)
+    pierced('x', 5.5, -WING, WING, 0, 9.2, [...CUT, ...WINGS, [0, 1.9, 2.8, 3.3], [0, 6.11, 2.6, 2.98]], coats(-1), -0.32, 0); pierced('x', -10.5, -WING, WING, 0, 9.2, [[2.3, G + 1.35, 1.5, 2.7], [11.7, U + 1.35, 1.5, 2.7]], coats(1), 0, 0.32)
     pierced('x', 5.5, -CORE, CORE, 9.2, 13.88, [...HIGHER, [0, 6.11 + UP, 2.6, 2.98]], coats(-1), -0.32, 0); pierced('x', -10.5, -CORE, CORE, 9.2, 13.88, [], coats(1), 0, 0.32)
     for (const s of [-1, 1]) { pierced('z', s * WING, -10.5, 5.5, 0, 9.2, SIDES, coats(-s), s > 0 ? -0.32 : 0, s > 0 ? 0 : 0.32); pierced('z', s * CORE, -10.5, 5.5, 9.2, 13.88, [[-6.5, 6.85 + UP, 2.1, 2.5], [-2.5, 6.85 + UP, 2.1, 2.5], [1.5, T + 1.35, 1.5, 2.7]], coats(-s), s > 0 ? -0.32 : 0, s > 0 ? 0 : 0.32) }
     // the walls between the rooms
@@ -143,7 +150,7 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
         const both = new THREE.Group(); both.position.set(x, y0 + 0.02, z); both.rotation.y = side ? Math.PI / 2 : 0; all.add(both)
         const leaves = [-1, 1].map((s) => { const g = new THREE.Group(), panel = new THREE.Mesh(new THREE.BoxGeometry(w / 2 - 0.02, h - 0.04, 0.08).translate(-s * w / 4, h / 2, 0), plate), grip = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.7, 0.2).translate(-s * (w / 2 - 0.16), h * 0.48, 0), brass); panel.castShadow = true; g.add(panel, grip); g.position.x = s * w / 2; both.add(g); return g }); doors.push({ at: new THREE.Vector3(x, y0, z), leaves, open: 0 })
     }
-    for (const y of [U, T]) door(0, y, 5.34, 2.6, 2.98); door(0, G, 5.34, 2.8, 3.3); for (const s of [-1, 1]) door(s * (CORE - 0.16), T, 1.5, 1.5, 2.7, 0.3, true); door(2.3, G, -10.44, 1.5, 2.7, 0.46)
+    for (const y of [U, T]) door(0, y, 5.34, 2.6, 2.98); door(0, G, 5.34, 2.8, 3.3); for (const s of [-1, 1]) door(s * (CORE - 0.16), T, 1.5, 1.5, 2.7, 0.3, true); door(2.3, G, -10.44, 1.5, 2.7, 0.46); door(11.7, U, -10.44, 1.5, 2.7, 0.46) // the last one: over the roof of the garage to the Garden House
     const window = (x: number, y: number, z: number, w: number, h: number, side = 0) => {
         const put = (to: Piece[], a: number, b: number, c: number, d: number, t: number) => side ? box(to, 0, x - side * 0.14, y + b, z + a, t, d, c) : box(to, 0, x + a, y + b, z - 0.14, c, d, t)
         for (const s of [-1, 1]) { put(gold, s * (w / 2 + 0.03), 0, 0.14, h + 0.2, 0.52); put(gold, 0, s * (h / 2 + 0.03), w + 0.2, 0.14, 0.52) } put(gold, 0, 0, 0.07, h, 0.1); put(panes, 0, 0, w, h, 0.05); side ? solid(x - side * 0.14, y, z, 0.1, h, w) : solid(x, y, z - 0.14, w, h, 0.1)
@@ -156,7 +163,7 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
     pierced('x', BACK, -SIDE - 0.2, SIDE + 0.2, 0, TALL, [], hall, -0.2, 0.2); pierced('z', -SIDE, E, BEHIND, 0, TALL, [], hall, -0.2, 0.2); pierced('z', SIDE, E, BEHIND, 0, TALL, [[gate, 1.75, DRIVE[1] - DRIVE[0], 3.5]], turned, -0.2, 0.2); for (const s of [-1, 1]) { const a = s * WING, b = s * (SIDE + 0.2); pierced('x', BEHIND + 0.05, Math.min(a, b), Math.max(a, b), 0, TALL, [[s * 22.15, 1.5, 1.6, 3]], turned, -0.2, 0.2); door(s * 22.15, 0.06, BEHIND + 0.05, 1.6, 2.94, 0.42) }
     for (const [a, b, y] of [[-WING, 1.5, 0], [3.1, WING, 0], [1.5, 3.1, 2.98]]) box(inside, 0xe8eaec, (a + b) / 2, (y + TALL) / 2, -10.72, b - a, TALL - y, 0.04); block(0xa4a8ac, 2.3, 0.15, -10.56, 1.5, 0.2, 0.5) // the back wall of the house, with the way in
     block(white, 0, TALL + 0.17, (BACK + BEHIND) / 2, SIDE * 2 + 0.6, 0.34, BEHIND - BACK + 0.5); box(inside, 0xf4f5f6, 0, TALL - 0.01, (BACK + BEHIND) / 2, SIDE * 2 - 0.2, 0.04, BEHIND - BACK); box(gold, 0, 0, TALL + 0.2, BACK - 0.28, SIDE * 2 + 0.7, 0.3, 0.08); for (const s of [-1, 1]) box(gold, 0, s * (SIDE + 0.32), TALL + 0.2, (BACK + BEHIND) / 2, 0.08, 0.3, BEHIND - BACK + 0.6)
-    for (const [x, z, w, d] of [[0, BACK, SIDE * 2 + 0.4, 0.3], [-SIDE, (BACK + BEHIND) / 2, 0.3, BEHIND - BACK], [SIDE, (BACK + BEHIND) / 2, 0.3, BEHIND - BACK]]) block(white, x, TALL + 0.6, z, w, 0.56, d)
+    for (const [x, z, w, d] of [[(BRIDGE.x0 - SIDE - 0.2) / 2, BACK, BRIDGE.x0 + SIDE + 0.2, 0.3], [(BRIDGE.x1 + SIDE + 0.2) / 2, BACK, SIDE + 0.2 - BRIDGE.x1, 0.3], [-SIDE, (BACK + BEHIND) / 2, 0.3, BEHIND - BACK], [SIDE, (BACK + BEHIND) / 2, 0.3, BEHIND - BACK]]) block(white, x, TALL + 0.6, z, w, 0.56, d)
     box(inside, 0xaeb4ba, 0, 0, (BACK + BEHIND) / 2, SIDE * 2 - 0.1, 0.11, BEHIND - BACK); box(P, 0xa4a8ac, 26, 0, gate, 4.7, 0.11, DRIVE[1] - DRIVE[0]); box(inside, 0xc4cad0, 0, 0.056, (E + DEEP) / 2, SIDE * 2 - 0.5, 0.01, DEEP - E); box(inside, 0xe9bd27, 0, 0.062, DEEP + 0.1, SIDE * 2 - 0.5, 0.012, 0.1)
     for (let i = 0; i < 6; i++) { box(inside, 0xf4f4f0, -18 + i * 7, 0.062, gate, 2.2, 0.012, 0.16); for (const s of [-1, 1]) box(inside, 0xf4f4f0, -17.3 + i * 7, 0.062, gate + s * 0.3, 1, 0.012, 0.16, s * 0.75) } // arrows to the way out
     for (const x of [-13.4, -6.4, 0.6, 7.6, 14.6, 21.6]) { const z = DEEP - 0.25; tube(inside, 0xf4f5f6, x, TALL / 2, z, 0.17, TALL); round(x, TALL / 2, z, 0.17, TALL); for (const [y, c] of [[0.35, 0xe9bd27], [0.65, 0x1a1a24], [0.95, 0xe9bd27]]) tube(inside, c, x, y, z, 0.185, 0.3) }
@@ -195,40 +202,45 @@ export function buildVilla(scene: THREE.Object3D, world: RAPIER.World) {
     { const [x, z] = FOUNTAIN; tube(P, white, x, 0.32, z, 3.4, 0.64); round(x, 0.32, z, 3.4, 0.64); tube(water, 0, x, 0.6, z, 2.95, 0.14); tube(P, white, x, 1.1, z, 0.4, 2.1); round(x, 1.2, z, 0.45, 2.4); gold.push({ geo: new THREE.CylinderGeometry(1.3, 0.65, 0.3, 20), color: 0, at: [x, 1.95, z] }); orb(gold, 0, x, 2.4, z, 0.3) }
     tube(P, white, 14.5, 0.17, 12.2, 3.8, 0.34); round(14.5, 0.17, 12.2, 3.8, 0.34); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, x = 14.5 + Math.cos(a) * 3.1, z = 12.2 + Math.sin(a) * 3.1; tube(P, white, x, 1.8, z, 0.14, 3.1); round(x, 1.8, z, 0.14, 3.1) }
     gold.push({ geo: new THREE.ConeGeometry(5.23, 1.64, 8), color: 0, at: [14.5, 4.1, 12.2] }); { const c: number[] = [0, 0.82 * K, 0]; for (let i = 0; i < 8; i++) c.push(Math.cos(i * Math.PI / 4) * 5.23 * K, -0.82 * K, Math.sin(i * Math.PI / 4) * 5.23 * K); add(RAPIER.ColliderDesc.convexHull(new Float32Array(c))!, 14.5, 4.1, 12.2) }
-    for (const [x, z, t] of [[-16.6, 7.9, 0.05], [20.6, 13, 1.5], [19.4, 21.4, -1.3]]) { box(P, wood, x, 0.5, z, 1.8, 0.12, 0.55, t); for (const s of [-0.72, 0.72]) box(P, wood, x + Math.cos(t) * s, 0.25, z - Math.sin(t) * s, 0.12, 0.5, 0.45, t); solid(x, 0.28, z, 1.8, 0.56, 0.55, t) }
-    const trunk = new THREE.CylinderGeometry(0.2, 0.3, 2.2, 8); for (const [i, [x, z, s]] of [[-21.3, 8.2, 0.95], [21.2, 8.3, 1.05], [21.2, 17.6, 1.1], [20.9, 25.2, 1.05], [6.4, 24.9, 0.95], [6.3, 20, 0.85]].entries()) {
+    for (const [x, z, t] of [[-16.6, 10, 0.05], [20.6, 13, 1.5], [19.4, 21.4, -1.3]]) { box(P, wood, x, 0.5, z, 1.8, 0.12, 0.55, t); for (const s of [-0.72, 0.72]) box(P, wood, x + Math.cos(t) * s, 0.25, z - Math.sin(t) * s, 0.12, 0.5, 0.45, t); solid(x, 0.28, z, 1.8, 0.56, 0.55, t) }
+    const trunk = new THREE.CylinderGeometry(0.2, 0.3, 2.2, 8), tree = (x: number, z: number, s: number, i: number) => {
         const leaf = i % 2 ? 0x4f9a4a : 0x3b7d42, t: V3 = [0, i, 0]; P.push({ geo: trunk, color: 0x6b4026, at: [x, 1.1 * s, z], scale: [s, s, s] }, { geo: blob, color: leaf, at: [x, 3 * s, z], scale: [1.32 * s, 1.32 * s, 1.32 * s], turn: t }, { geo: blob, color: leaf, at: [x + 0.55 * s, 3.55 * s, z + 0.36 * s], scale: [0.98 * s, 0.98 * s, 0.98 * s], turn: t }); round(x, 1.5 * s, z, 0.3 * s, 3 * s)
-    }
+    }; for (const [i, [x, z, s]] of [[21.2, 8.3, 1.05], [21.2, 17.6, 1.1], [20.9, 25.2, 1.05], [6.4, 24.9, 0.95], [6.3, 20, 0.85]].entries()) tree(x, z, s, i)
+    const light = buildGrounds({ P, gold, lamps, box, tube, orb, block, solid, round, wall, post, tree, floor })
 
     // What is in the rooms
-    const list: Lists = { inside, outside: P, lamps: bulbs, glass, soft: (x, y, z, w, h, d, t) => { add(RAPIER.ColliderDesc.cuboid(w / 2 * K, h / 2 * K, d / 2 * K), x, y, z, t).setCollisionGroups(GROUP.prop) } }, { fans, screens } = fillRooms(list, K), others: THREE.Vector3[] = []
+    const list: Lists = { inside, outside: P, lamps: bulbs, glass, soft: (x, y, z, w, h, d, t) => { add(RAPIER.ColliderDesc.cuboid(w / 2 * K, h / 2 * K, d / 2 * K), x, y, z, t).setCollisionGroups(GROUP.prop) } }, { fans, screens } = fillRooms(list, K), second = buildHouse({ P, gold, panes, lamps, inside, list, K, floor, box, tube, orb, block, solid, round, pierced, inner, tiles, planks, door, tree, hull: (p) => { add(RAPIER.ColliderDesc.convexHull(new Float32Array(p.map((v) => v * K)))!, 0, 0, 0) }, slope: (x, y, z, len, wide, a) => { world.createCollider(RAPIER.ColliderDesc.cuboid(len / 2 * K, 0.1 * K, wide / 2 * K).setTranslation(x * K, y * K, z * K).setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a)).setFriction(0.9).setCollisionGroups(GROUP.world), body) } }), others: THREE.Vector3[] = []
+    for (const o of buildStable({ P, gold, lamps, inside, floor, box, tube, block, solid, round, tiles })) all.add(o)
+    fans.push(...second.fans); screens.push(...second.screens); light.push(...second.light); all.add(floor.mesh(bricks))
     const wing: Piece[] = [{ geo: stub, color: 0xc9992e, at: [0, -0.3, 0], scale: [0.16, 0.14, 0.16] }, { geo: stub, color: 0xc9992e, at: [0, -0.12, 0], scale: [0.03, 0.3, 0.03] }]; for (let i = 0; i < 3; i++) { const a = i * Math.PI * 2 / 3; wing.push({ geo: unit, color: 0x6b4a2c, at: [Math.cos(a) * 0.55, -0.3, -Math.sin(a) * 0.55], scale: [0.85, 0.02, 0.2], turn: [0.12, a, 0] }) }
 
     // What shines at night
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o), strength = { value: 0.1 }, home = glowing(strength), strings = new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffc46b, emissiveIntensity: 0.15 }), rooms = std({ color: 0x9cc8e6, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false }), globes = std({ color: 0xfffaf0, emissive: 0xffe9c4, emissiveIntensity: 0.25 }), pond = std({ color: 0x269ef3, roughness: 0.1, emissive: 0x2a9df0, emissiveIntensity: 0 })
     for (const [list, m, cast] of [[P, painted, true], [gold, std({ color: 0xd4a72f, roughness: 0.34, metalness: 0.4 }), true], [panes, rooms, false], [lamps, globes, false], [inside, home, true], [bulbs, strings, false], [water, pond, false], [glass, std({ color: 0xb5ddf7, transparent: true, opacity: 0.4, roughness: 0.08, depthWrite: false }), false]] as const) { const o = new THREE.Mesh(join(list), m); o.castShadow = cast; o.receiveShadow = true; all.add(o) }
     const shine = new THREE.MeshBasicMaterial({ color: 0xffc36b, transparent: true, opacity: 0, visible: false, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, map: paint(128, 128, (c) => { const g = c.createRadialGradient(64, 64, 2, 64, 64, 64); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#6a6a6a'); g.addColorStop(1, '#000000'); c.fillStyle = g; c.fillRect(0, 0, 128, 128) }) })
-    const pools = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2), shine, 12); [[-3.3, 11.2, 4], [3.3, 11.2, 4], [-3.3, 16.9, 4.5], [3.3, 16.9, 4.5], [-3.3, 22.6, 4], [3.3, 22.6, 4], [FOUNTAIN[0], FOUNTAIN[1], 6], [14.5, 12.2, 6.5], [-16.7, 8, 4.5], [16.7, 8, 4.5], [26.2, gate, 4], [-8, 8, 3]].forEach(([x, z, r], i) => pools.setMatrixAt(i, new THREE.Matrix4().makeScale(r, 1, r).setPosition(x, 0.16 + i * 0.004, z))); pools.computeBoundingSphere(); all.add(pools)
+    const pools = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2), shine, 12 + light.length); [[-3.3, 11.2, 4], [3.3, 11.2, 4], [-3.3, 16.9, 4.5], [3.3, 16.9, 4.5], [-3.3, 22.6, 4], [3.3, 22.6, 4], [FOUNTAIN[0], FOUNTAIN[1], 6], [14.5, 12.2, 6.5], [-16.7, 8, 4.5], [16.7, 8, 4.5], [26.2, gate, 4], [-8, 8, 3], ...light.map(([x, z]) => [x, z, 4.5])].forEach(([x, z, r], i) => pools.setMatrixAt(i, new THREE.Matrix4().makeScale(r, 1, r).setPosition(x, 0.16 + i * 0.004, z))); pools.computeBoundingSphere(); all.add(pools)
     const spin = fans.map((p) => { const o = new THREE.Mesh(join(wing), home); o.position.set(...p); all.add(o); return o }), own = { value: 0 }; let skin: THREE.Material | null = null
-    const local = (p: THREE.Vector3) => { const q = into(p.x, p.z); return { x: q.x, y: (p.y - KERB) / K, z: q.z } }, roof = (r: string) => !r || ['Terrace', 'Balcony', 'Roof deck', 'Swimming pool'].includes(r)
-    const named = (q: { x: number; y: number; z: number }) => q.z > BACK && q.z < BEHIND && Math.abs(q.x) < SIDE && q.y < TALL - 0.3 ? 'Garage' : q.x > DECK.x0 && q.x < DECK.x1 && q.z > DECK.z0 && q.z < DECK.z1 && q.y < 5 ? 'Swimming pool' : roomAt(q.x, q.y, q.z)
-    const beds = BEDS.map(({ x, y, z, turn, w }) => { const at = (a: number, h: number, b: number) => villaAt(x + (a * Math.cos(turn) + b * Math.sin(turn)) / K, y + h / K, z + (b * Math.cos(turn) - a * Math.sin(turn)) / K); return { lie: at(w / 4, 0.7, 2.04), middle: at(0, 0.6, 1.05), side: at(w / 2 + 0.55, 0.02, 1.35), yaw: YAW + turn, wide: w } })
+    const local = (p: THREE.Vector3) => { const q = into(p.x, p.z); return { x: q.x, y: (p.y - KERB) / K, z: q.z } }, roof = (r: string) => !r || ['Terrace', 'Balcony', 'Roof deck', 'Roof garden', 'Bridge', 'Swimming pool'].includes(r)
+    const named = (q: { x: number; y: number; z: number }) => q.z > BACK && q.z < BEHIND && Math.abs(q.x) < SIDE && q.y < 9 ? q.y < TALL - 0.3 ? 'Garage' : 'Roof garden' : q.x > DECK.x0 && q.x < DECK.x1 && q.z > DECK.z0 && q.z < DECK.z1 && q.y < 5 ? 'Swimming pool' : roomAt(q.x, q.y, q.z) || houseRoom(q.x, q.y, q.z)
+    const beds = [...BEDS, ...HOUSE_BEDS].map(({ x, y, z, turn, w }) => { const at = (a: number, h: number, b: number) => villaAt(x + (a * Math.cos(turn) + b * Math.sin(turn)) / K, y + h / K, z + (b * Math.cos(turn) - a * Math.sin(turn)) / K); return { lie: at(w / 4, 0.7, 2.04), middle: at(0, 0.6, 1.05), side: at(w / 2 + 0.55, 0.02, 1.35), yaw: YAW + turn, wide: w } })
     const pans = makeStove(() => glowing(strength)); pans.root.position.set(STOVE.x, STOVE.y, STOVE.z); pans.root.scale.setScalar(1 / K); all.add(pans.root)
     const stove = { top: villaAt(STOVE.x - 0.2 / K, STOVE.y, STOVE.z), stand: villaAt(STOVE.x - 0.24 / K, G, STOVE.z + 0.72 / K), yaw: YAW + Math.PI, show: pans.show }
     return {
         /** for the family, and what it uses. */
         at: villaAt, yaw: YAW, paint: glowing(strength), feet: others, screens,
-        fleet, beds, stove, door: { at: villaAt(0, 0.15, 15.5), yaw: YAW + Math.PI }, // where a game begins: on the path, looking at the house
+        fleet, beds, stove, /** the car court, for cars that are bought */ bays: BAYS.map(({ x, z }) => ({ at: villaAt(x, 0.06, z), yaw: YAW })), /** anywhere on its land, also outdoors */ grounds: (p: THREE.Vector3) => { const q = into(p.x, p.z); return onGrounds(q.x, q.z) }, door: { at: villaAt(0, 0.15, 15.5), yaw: YAW + Math.PI }, // where a game begins: on the path, looking at the house
         night(k: number) { strength.value = 0.2 + k * 0.32; strings.emissiveIntensity = 0.15 + k * 2.2; globes.emissiveIntensity = 0.25 + k * 2.6; pond.emissiveIntensity = k * 0.45; surface.material.emissiveIntensity = k * 0.55; pad.material.emissiveIntensity = k * 0.5; shine.opacity = k * 0.8; shine.visible = k > 0.02 },
         /** The room these feet are in; nothing outside. */
         room: (p: THREE.Vector3) => named(local(p)),
+        /** Whether that is in the Garden House. */
+        second: (p: THREE.Vector3) => { const q = local(p); return !!houseRoom(q.x, q.y, q.z) },
         /** How high the water stands where these feet are; null on dry land. */
         water(p: THREE.Vector3) { const q = local(p); return q.x > POOL.x0 && q.x < POOL.x1 && q.z > POOL.z0 && q.z < POOL.z1 && q.y < POOL.y ? KERB + POOL.y * K : null },
         /** Whether there is a ceiling overhead, so that the camera keeps close. */
         under: (p: THREE.Vector3) => !roof(named(local(p))),
         /** Each picture: doors open, fans turn, and the player is lit as the room is. */
         live(feet: THREE.Vector3, body: THREE.Mesh, dt: number) {
-            const q = local(feet), near = Math.abs(q.x) < 60 && Math.abs(q.z) < 60; if (!near && own.value < 0.01) return
+            const q = local(feet), near = Math.abs(q.x) < 80 && Math.abs(q.z) < 80; if (!near && own.value < 0.01) return
             const all = [q, ...others.map(local)]; for (const d of doors) { const to = all.some((o, i) => Math.hypot(o.x - d.at.x, o.z - d.at.z) < (i ? 2.2 : 4) && Math.abs(o.y - d.at.y) < 2) ? 1 : 0; d.open = damp(d.open, to, 6, dt); d.leaves[0].rotation.y = d.open * 1.5; d.leaves[1].rotation.y = -d.open * 1.5 }
             { const to = Math.abs(q.z - gate) < 7 && Math.abs(q.x - SIDE) < 13 && q.y < 4 ? 1 : 0; lifted = damp(lifted, to, 4, dt); shutter.scale.y = 1 - 0.95 * lifted; if (ripples) { ripples.offset.x += dt * 0.022; ripples.offset.y += dt * 0.014 } }
             for (const o of spin) o.rotation.y += dt * 5

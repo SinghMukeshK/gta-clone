@@ -14,10 +14,10 @@ const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.
 const towards = (a: THREE.Vector3, b: THREE.Vector3) => Math.atan2(b.x - a.x, b.z - a.z)
 const city = () => { const g = new Game(new THREE.Scene(), buildCity(data)); g.place.update(villaAt(0, 0, 0), true); g.world.step(); return g }
 
-test('one block makes room for the villa, and nothing else in the city changes', () => {
+test('the blocks make room for the villa and its land, and nothing else in the city changes', () => {
     clearPlot(data); clearPlot(data)
-    assert.equal(data.tiles.flatMap((t) => t.homes).length, before0.homes); assert.ok(before0.roads - data.roads.length <= 4 && before0.roads > data.roads.length, `${before0.roads - data.roads.length} drives`); assert.ok(before0.things - data.tiles.flatMap((t) => t.things).length <= 4)
-    assert.equal(data.places.filter((p) => p.name === 'Golden Villa').length, 1); assert.equal(data.tiles.flatMap((t) => t.homes).filter((h) => h.own).length, 1)
+    assert.equal(data.tiles.flatMap((t) => t.homes).length, before0.homes - 2); assert.ok(before0.roads - data.roads.length <= 8 && before0.roads > data.roads.length, `${before0.roads - data.roads.length} drives`); assert.ok(before0.things - data.tiles.flatMap((t) => t.things).length <= 6)
+    assert.equal(data.places.filter((p) => p.name === 'Golden Villa').length, 1); assert.equal(data.tiles.flatMap((t) => t.homes).filter((h) => h.own).length, 2, 'the villa and the Garden House')
 })
 
 test('the map takes the player to the path in front of the villa', () => {

@@ -9,7 +9,8 @@ const CATCH = 1.6 // seconds within reach of an officer
 
 /** Trouble brings stars, stars bring officers on foot and in jeeps. Out of their sight, the stars go again. */
 export class Police {
-    heat = 0; seen = false; hidden = 0; grab = 0; last = new THREE.Vector3(); officers: Walker[] = []; jeeps: Vehicle[] = []
+    /** chased: seconds since the first star of this chase. */
+    heat = 0; seen = false; hidden = 0; grab = 0; chased = 0; last = new THREE.Vector3(); officers: Walker[] = []; jeeps: Vehicle[] = []
     private rest: Walker[] = []; private garage: Vehicle[] = []; private crew = new Set<Vehicle>(); private was = new Map<Vehicle, { x: number; z: number; since: number }>(); private tick = 0; private game: Game
     constructor(scene: THREE.Object3D, game: Game) {
         this.game = game; const at = game.place.start
@@ -24,7 +25,7 @@ export class Police {
     crime(much: number) { if (this.game.perks.has('SAFE') || !this.game.rules.police) return; const before = this.stars; this.heat = Math.min(13, this.heat + much); this.hidden = Math.min(this.hidden, 0); if (this.stars > before) { this.hidden = -10; /* time to get here */ this.last.copy(this.game.me.centre()); this.game.noise('whistle', this.last, 0.8); this.tick = 0 } }
     /** One star more; false when there are no more. */
     raise() { const s = this.stars; if (s >= NEED.length - 1) return false; this.crime(NEED[s + 1] - this.heat + 0.3); return true }
-    calm() { this.heat = this.hidden = this.grab = 0; this.seen = false }
+    calm() { this.heat = this.hidden = this.grab = this.chased = 0; this.seen = false }
     /** Everybody off the streets at once. */
     clear() { this.calm(); for (const w of this.officers) this.home(w); for (const v of this.jeeps) this.away(v); this.officers = []; this.jeeps = [] }
 
@@ -33,7 +34,7 @@ export class Police {
 
     step() {
         const { game } = this, here = game.me.centre(), s = this.stars, low = here.y < 5 // nobody is caught in the air
-        if (!s) this.heat = Math.max(0, this.heat - 0.07 * STEP)
+        if (s) this.chased += STEP; else { this.chased = 0; this.heat = Math.max(0, this.heat - 0.07 * STEP) }
         if (this.tick++ % 30 === 0) this.manage(here)
         if (s) {
             if (this.tick % 10 === 0) { let any = false; for (const w of this.officers) any = (w.sees = w.who.state === 'up' && this.sight(w.who.centre(), here)) || any; for (const v of this.jeeps) any = this.sight(v.point(0, 1, 0), here) || any; this.seen = any }

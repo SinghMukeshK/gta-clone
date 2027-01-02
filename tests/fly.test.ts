@@ -71,6 +71,10 @@ test('the edge of the city and the sea: turned back, never lost', () => {
     const { g, v } = board('heli'); v.park(new THREE.Vector3(-700, 20, -100), 0); run(g, 15, { lift: -1 }); assert.ok(g.me.pos.y > -0.5, 'stays above the waves'); assert.ok(!v.landed); g.step({ ...idle(), use: true }); assert.ok(g.driving)
 })
 
+test('over the bay: no wall out there, the plane turns back by itself', () => {
+    for (const yaw of [-1.57, -1.2, -2]) { const { g, v } = board('plane'); v.park(new THREE.Vector3(-700, 40, -60), yaw); v.power = 1; v.body.setLinvel({ x: Math.sin(yaw) * 40, y: 0, z: Math.cos(yaw) * 40 }, true); let west = 0; run(g, 20, { z: 1, lift: 0.1 }, () => west = Math.min(west, v.body.translation().x)); assert.equal(v.harm, 0); assert.ok(west < -850 && west > -1080, `${west}`) }
+})
+
 test('in the air the police cannot catch anybody; an aircraft left far away comes back to its place', () => {
     const { g, v } = board('heli'); run(g, 6, { lift: 1 }); g.police!.crime(3.5); run(g, 25); assert.ok(g.driving); assert.equal(g.police!.held, 0); assert.ok(g.traffic!.drivers.length >= 10)
     g.police!.clear(); const k = g.jobs!.stop('CSMT'); g.place.update(k.road, true); v.park(k.road, 0); run(g, 1, { lift: -1 }); g.step({ ...idle(), use: true }); assert.ok(!g.driving); const o = g.jobs!.stop('Oval Maidan'); g.place.update(o.kerb, true); g.me.place(o.kerb); run(g, 2); assert.ok(Math.hypot(v.body.translation().x - v.home.at.x, v.body.translation().z - v.home.at.z) < 3)

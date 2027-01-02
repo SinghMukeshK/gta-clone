@@ -12,8 +12,12 @@ export function makeMap(data: CityData, small: HTMLCanvasElement, big: HTMLCanva
     { const [[, top, east], [, north, right]] = data.boxes; g.fillStyle = '#cfc5b0'; g.fillRect(right, north, east - right, top - north); } // land that was not mapped
     const fill = (rings: number[][][], colour: string) => { g.fillStyle = g.strokeStyle = colour; g.lineWidth = 6; g.beginPath(); for (const s of rings) for (const r of s) { for (let i = 0; i < r.length; i += 2) i ? g.lineTo(r[i], r[i + 1]) : g.moveTo(r[i], r[i + 1]); g.closePath() } g.fill('evenodd'); g.stroke() }
     const all = (n: 'paved' | 'green' | 'dirt' | 'ballast' | 'road') => data.tiles.flatMap((t) => t[n])
-    fill(all('paved'), '#ddd2bb'); fill(all('green'), '#93b56c'); fill(all('dirt'), '#c9ab79'); fill(all('ballast'), '#8f867b'); for (const h of data.tiles.flatMap((t) => t.homes)) { g.fillStyle = '#b8a88c'; g.beginPath(); for (let i = 0; i < h.p.length; i += 2) i ? g.lineTo(h.p[i], h.p[i + 1]) : g.moveTo(h.p[i], h.p[i + 1]); g.fill() } fill(all('road'), '#fdfaf2')
-    if (data.villa) { fill([[data.villa.lawn]], '#93b56c'); fill([[data.villa.path]], '#ece8de'); fill([[data.villa.pool]], '#5bb9e0'); fill(data.tiles.flatMap((t) => t.homes).filter((h) => h.own).map((h) => [h.p]), '#d4a72f') }
+    fill(all('paved'), '#ddd2bb'); fill(all('green'), '#93b56c'); fill(all('dirt'), '#c9ab79'); fill(all('ballast'), '#8f867b'); for (const h of data.tiles.flatMap((t) => t.homes)) { g.fillStyle = h.own && !h.g ? '#d4a72f' : h.own ? '#7fa3c7' : '#b8a88c'; g.beginPath(); for (let i = 0; i < h.p.length; i += 2) i ? g.lineTo(h.p[i], h.p[i + 1]) : g.moveTo(h.p[i], h.p[i + 1]); g.fill() } fill(all('road'), '#fdfaf2')
+    if (data.isle) { fill(data.isle.land.map((r) => [r]), '#ddd2bb'); fill([[data.isle.runway]], '#6a6e73') }
+    if (data.park) fill([[data.park]], '#f2b8cf')
+    if (data.stadium) { fill([[data.stadium.stands]], '#7fa3c7'); fill([[data.stadium.field]], '#6fad40') }
+    if (data.zoo) { fill([[data.zoo.land]], '#dcc79c'); fill(data.zoo.cells.map((c) => [c]), '#a9bf6a') }
+    if (data.villa) { fill([[data.villa.lawn]], '#93b56c'); fill(data.villa.paths.map((p) => [p]), '#ece8de'); fill([[data.villa.pool]], '#5bb9e0'); fill(data.tiles.flatMap((t) => t.homes).filter((h) => h.own && !h.g).map((h) => [h.p]), '#d4a72f') }
     for (const l of data.lines) { g.lineJoin = 'round'; for (const [w, c, dash] of [[34, '#4a4f58', []], [18, '#f4f1ea', [70, 70]]] as const) { g.lineWidth = w; g.strokeStyle = c; g.setLineDash([...dash]); g.beginPath(); for (let i = 0; i < l.length; i += 2) if (i) g.lineTo(l[i], l[i + 1]); else g.moveTo(l[i], l[i + 1]); g.stroke() } g.setLineDash([]) }
     const named = streets(data).filter((s) => s.len > 600), CLOSE = 0.085 // pixels for a tenth of a metre on the closer view
     const view = { f: 0, x: 0, z: 0 } // the large map: how close, and what is in the middle; f 0 means all of it

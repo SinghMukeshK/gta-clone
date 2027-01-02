@@ -14,10 +14,11 @@ before(() => RAPIER.init())
 const city = () => new Game(new THREE.Scene(), buildCity(data)), run = (g: Game, s: number) => { for (let i = 0; i < s * 60; i++) g.step(idle()) }
 
 test('what was kept comes back; old and broken ones too', () => {
-    const s = { money: 320, done: 2, day: 4, hour: 21.5, mode: 'drive', car: 'bike', who: 'riya', wear: 'party', desk: { day: 4, done: 2 }, rested: true, food: { milk: 2, veg: 0, eggs: 9 }, fed: 3.5, book: [{ what: 'Taxi fare', sum: 120 }] }; assert.deepEqual(read(JSON.stringify(s), 6), s)
+    const s = { money: 320, done: 2, tale: 5, day: 4, hour: 21.5, mode: 'drive', car: 'bike', who: 'riya', wear: 'party', desk: { day: 4, done: 2 }, rested: true, food: { milk: 2, veg: 0, eggs: 9 }, fed: 3.5, owned: [{ kind: 'suv', colour: 0xf2c312 }], book: [{ what: 'Taxi fare', sum: 120 }] }; assert.deepEqual(read(JSON.stringify(s), 6), s)
     assert.deepEqual(read('{"money":150,"done":1}', 6), { ...blank(), money: 150, done: 1 }, 'from before there were modes')
     for (const none of [null, '', '{}', 'x{', '[]', 'null', '3']) assert.equal(read(none, 6), null)
     assert.deepEqual(read('{"money":-5,"done":99,"day":0,"hour":24,"mode":"toString","car":"heli"}', 6), { ...blank(), done: 6 })
+    assert.deepEqual(read('{"owned":[{"kind":"bus","colour":1},{"kind":"toString","colour":15922962},null,3,{"kind":"bike","colour":15909650,"x":1}]}', 6), { ...blank(), owned: [{ kind: 'bike', colour: 0xf2c312 }] })
     assert.deepEqual(read('{"money":"a","done":null,"hour":"9","mode":"relax","car":"jeep"}', 6), { ...blank(), mode: 'relax' })
 })
 
@@ -30,7 +31,7 @@ test('days are counted, and an evening of rest does not use them up', () => {
 test('each mode has its own rules for jobs and police', () => {
     const g = city(), { jobs, police, me } = g, near = () => { me.place(jobs!.kaki.pos.clone().add(new THREE.Vector3(1.5, 0.1, 0))); run(g, 0.1) }
     const seen = (m: Mode) => { g.setMode(m); near(); police!.clear(); police!.crime(4); const stars = police!.stars; police!.clear(); return { talk: jobs!.canTalk(), led: !!jobs!.target, blips: jobs!.blips().length, goal: !!jobs!.view().goal, police: stars > 0 } }
-    assert.deepEqual(seen('missions'), { talk: true, led: true, blips: 1, goal: true, police: true })
+    assert.deepEqual(seen('missions'), { talk: true, led: true, blips: 2, goal: true, police: true })
     assert.deepEqual(seen('roam'), { talk: true, led: false, blips: 0, goal: false, police: true })
     assert.deepEqual(seen('drive'), { talk: false, led: false, blips: 0, goal: false, police: true })
     assert.deepEqual(seen('relax'), { talk: false, led: false, blips: 0, goal: false, police: false })

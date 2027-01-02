@@ -64,7 +64,8 @@ export class Person {
     vel = new THREE.Vector3(); yaw = 0; grounded = true
     astride = false // rides with the legs on both sides, as on a bike
     state: 'up' | 'down' | 'rising' | 'riding' = 'up'
-    doing: '' | 'cook' | 'eat' | 'sit' | 'type' | 'fix' | 'pray' | 'train' | 'talk' = '' // what the hands do while standing, or on a chair
+    doing: '' | 'cook' | 'eat' | 'sit' | 'type' | 'fix' | 'pray' | 'train' | 'talk' | /** in a cabin; with the arms up; on a wooden horse */ 'ride' | 'cheer' | 'horse' = '' // what the hands do while standing, or on a chair
+    strolling = false; /** how far the pedals have turned, on a cycle */ pedal: number | null = null // strolling: on foot inside a train, which carries this person; somebody else knows where
     lying = false // on a bed; the state is 'riding' then, as nobody bumps into who lies there
     depth = 0 // of the water around the feet
     sure = false // cheat code: jumps high, and always lands on the feet
@@ -228,8 +229,8 @@ export class Person {
 
     draw(a: number, dt: number) {
         if (this.rag) return this.pose(a)
-        const J = this.joint, riding = this.state === 'riding'
-        if (!riding) { this.root.position.lerpVectors(this.last, this.pos, a); this.root.rotation.set(0, this.yaw, 0) }
+        const J = this.joint, riding = this.state === 'riding' && !this.strolling
+        if (!riding && !this.strolling) { this.root.position.lerpVectors(this.last, this.pos, a); this.root.rotation.set(0, this.yaw, 0) }
         const speed = Math.hypot(this.vel.x, this.vel.z), run = Math.min(1, speed / 6.5), move = Math.min(1, speed / 2.5)
         this.stride += dt * (2.2 + speed * 1.55) * (speed > 0.15 ? 1 : 0)
         const s = Math.sin(this.stride), c = Math.cos(this.stride), swing = move * (0.5 + run * 0.5)
@@ -241,9 +242,11 @@ export class Person {
             for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, 0, 0, s * 0.06); to(`shin${n}`, 0.04); to(`arm${n}`, -0.06, 0, s * 0.22); to(`fore${n}`, -0.25) }
         } else if (riding) {
             high = 0.92; const bike = this.astride; to('hips', bike ? 0.15 : 0); to('spine', bike ? 0.5 : 0.08); to('head', bike ? -0.45 : 0)
-            if (bike) for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -1.3, s * 0.4); to(`shin${n}`, 1.75); to(`arm${n}`, -1.35, s * 0.1); to(`fore${n}`, -0.3) } else
+            if (this.doing === 'horse') { to('spine', 0.1); for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -0.95, 0, s * 0.42); to(`shin${n}`, 1.05); to(`arm${n}`, -1.15, -s * 0.18); to(`fore${n}`, -0.35) } }
+            else if (this.doing === 'cheer') { this.beat += dt; const b = this.beat; for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; to(`leg${n}`, -1.45, s * 0.1); to(`shin${n}`, 1.25); to(`arm${n}`, -2.85 + Math.sin(b * 6 + s) * 0.1, 0, s * (0.24 + Math.sin(b * 7) * 0.05)); to(`fore${n}`, -0.18) } }
+            else if (bike) for (const n of ['L', 'R'] as const) { const s = n === 'L' ? 1 : -1; const p = this.pedal === null ? 0 : Math.sin(this.pedal + (s > 0 ? 0 : Math.PI)) * 0.32; to(`leg${n}`, -1.3 + p, s * (this.pedal === null ? 0.4 : 0.2)); to(`shin${n}`, 1.75 - p * 0.8); to(`arm${n}`, -1.35, s * 0.1); to(`fore${n}`, -0.3) } else
             for (const n of ['L', 'R'] as const) {
-                const s = n === 'L' ? 1 : -1, d = this.doing; to(`leg${n}`, -1.45, s * 0.15); to(`shin${n}`, 1.35); if (d && n === 'L') this.beat += dt; const b = this.beat
+                const s = n === 'L' ? 1 : -1, d = this.doing; { const p = riding && this.pedal !== null ? Math.sin(this.pedal + (s > 0 ? 0 : Math.PI)) * 0.26 : 0; to(`leg${n}`, -1.45 + p, s * 0.15); to(`shin${n}`, this.pedal !== null && riding ? 1 - p * 0.8 : 1.35) } if (d && n === 'L') this.beat += dt; const b = this.beat
                 if (d === 'type') { to(`arm${n}`, -0.62 + Math.sin(b * 17 + s) * 0.03, s * 0.1); to(`fore${n}`, -0.95 + Math.sin(b * 23 + s * 2) * 0.07) }
                 else if (d === 'eat' && n === 'R') { const up = 0.5 - 0.5 * Math.cos(b * 2.6); to('armR', -0.62 - up * 0.3, 0.2 * up); to('foreR', -0.9 - up * 1.35) }
                 else if (d) { to(`arm${n}`, -0.42, s * 0.05); to(`fore${n}`, -0.72, 0, -s * 0.25) } else { to(`arm${n}`, -0.95, s * 0.1); to(`fore${n}`, -0.35) }
